@@ -1,114 +1,217 @@
+<div align="center">
+
+<img src="web/public/favicon.svg" width="76" alt="">
+
 # modelshop
 
-A self-hosted workshop for designing 3D-printable parts with AI agents.
+A self-hosted workshop where AI agents design 3D-printable parts for you.
 
-Your agent (Claude Code, or any MCP client) connects to the server, reads how to work there,
-writes parametric Python CAD scripts, runs them in a sandbox and looks at the renders. You
-browse the results in a web UI, preview them in 3D on a desktop or a phone, and open them in
-your slicer. Projects live on the server as plain folders, so you can continue from any
-machine and any agent.
+[![License: MIT](https://img.shields.io/badge/license-MIT-ff7800.svg)](LICENSE)
+[![MCP](https://img.shields.io/badge/protocol-MCP-1d1d20.svg)](https://modelcontextprotocol.io)
+[![Docker Compose](https://img.shields.io/badge/deploy-docker%20compose-2496ed.svg)](compose.yaml)
+[![CAD: build123d](https://img.shields.io/badge/CAD-build123d-57b36a.svg)](https://github.com/gumyr/build123d)
 
-![Project page with the bundled sample](docs/screenshot.png)
+[Quick start](#quick-start) · [Connect an agent](#connect-an-agent) · [Configuration](#configuration) · [Deploying](#deploying) · [Security](#security) · [Architecture](docs/ARCHITECTURE.md)
 
-## What you get
+</div>
 
-- **MCP endpoint** with nine tools. The design follows
-  [code mode](https://blog.cloudflare.com/code-mode/): the agent edits Python files and
-  executes them with one `run` tool, which returns the output together with rendered views
-  and cross-sections of the geometry. CAD operations are a Python API, not a tool each.
-- **CAD sandbox**: build123d, trimesh, manifold3d, numpy, scipy, shapely, matplotlib and a
-  small helper library (`studio`) for exporting, rendering, sectioning and print checks.
-  It has no network access.
-- **Guides for the agent**: workflow, project layout, build123d practice, print-design
-  rules, measuring from photos, documentation templates. They are markdown files in
-  `guides/` that you can edit; `guides/printer.md` describes your printer.
-- **Web UI**: gallery, 3D viewer, README and print notes, previews, reference photos with
-  upload from a phone, files, history, and an "Open in Bambu Studio / OrcaSlicer" button.
-- **No database**: one folder per project, each with its own git history.
+![A project page: 3D viewer on the left, description and files on the right](docs/screenshot.png)
 
-Slicing stays on your computer; the server produces STL, STEP and 3MF.
+You describe a part to your agent: a bracket, say, or a clip for a tube you measured with
+calipers. The agent writes a parametric Python script on your server, runs it, looks at the
+renders and fixes what is off. You open the result in a browser, turn it around in 3D and
+send it to your slicer.
+
+modelshop is the server side of that. It gives the agent a CAD environment and instructions
+over [MCP](https://modelcontextprotocol.io), keeps every project as a plain folder, and
+serves a web UI that also works on a phone. Because the files live on the server, you can
+start a part on a laptop with one agent and finish it on another machine with a different
+one.
+
+## What a session looks like
+
+Models are ordinary Python. This is a trimmed excerpt from the sample project that ships
+with modelshop, a small box with a press-on lid:
+
+```python
+WIDTH, DEPTH, HEIGHT = 80.0, 55.0, 32.0
+WALL = 1.6           # 4 perimeters with a 0.4 mm nozzle
+FIT = 0.20           # clearance per side between lip and body: lower = tighter
+
+def make_body():
+    body = slab(WIDTH, DEPTH, CORNER_R, HEIGHT)
+    body -= Pos(0, 0, FLOOR) * slab(INNER_W, INNER_D, INNER_R, HEIGHT)
+    return chamfer(body.edges().group_by(Axis.Z)[0], EDGE)
+
+export(body, "body", note="1x, as exported, no supports")
+render(closed, "assembly_cut", cut="Y")
+section(closed, "fit_section", axis="Y")
+check(body, "body")
+```
+
+When the agent runs the script, the tool result contains the printed output and the images
+below, so it can see whether the lid actually fits before telling you the part is done.
+
+| Render with a cut plane | Section through the fit, on a millimetre grid |
+|---|---|
+| ![Cutaway render of the box with its lid](docs/sample-render.png) | ![Cross-section showing the lid lip inside the box wall](docs/sample-section.png) |
+
+`check()` adds a print report: size against your build volume, bed contact, overhangs,
+sampled wall thickness.
+
+## Features
+
+- An MCP endpoint with nine tools. The agent edits files and calls a single `run` tool; CAD
+  work is a Python API it reads about in the built-in guides. This is the
+  [code mode](https://blog.cloudflare.com/code-mode/) approach, and it keeps the tool list
+  short enough to stay out of the agent's way.
+- A sandbox with build123d, trimesh, manifold3d, numpy, scipy, shapely and matplotlib. It
+  has no network access.
+- Guides the agent reads before it starts: the workflow, project layout, build123d
+  practice, design rules for FDM printing, how to turn photos and caliper readings into
+  parameters. They are markdown files you can edit.
+- A web UI with a gallery, a 3D viewer for STL and 3MF, rendered README and print notes,
+  reference photos you can upload from a phone camera, and an "Open in Bambu Studio" or
+  "Open in OrcaSlicer" button.
+- No database. A project is a folder, and each one has its own git history, with a commit
+  every time the agent publishes a version.
+
+Slicing stays on your computer. The server produces STL, STEP and 3MF.
 
 ## Quick start
 
-You need Docker with the compose plugin, about 3 GB of disk for the images, and 4 GB of RAM.
+You need Docker with the compose plugin, about 3 GB of disk for the images and 4 GB of RAM.
 
 ```sh
 git clone https://github.com/AYastrebov/modelshop.git
 cd modelshop
-./init.sh                         # creates .env with a random token, and ./projects
+./init.sh                         # writes .env with a random token, creates ./projects
 docker compose up -d --build      # the first build takes several minutes
 ```
 
-Open <http://localhost:8090> and sign in with the token that `init.sh` printed (it is
-`MODELSHOP_TOKEN` in `.env`). A sample project, a small box with a lid, is built on the
-first start so there is something to look at.
+Open <http://localhost:8090> and sign in with the token that `init.sh` printed. It is also
+in `.env` as `MODELSHOP_TOKEN`. The sample box is built on the first start, so the gallery
+is not empty.
 
-Then connect an agent:
+## Connect an agent
+
+With Claude Code:
 
 ```sh
 claude mcp add --scope user --transport http modelshop http://localhost:8090/mcp \
   --header "Authorization: Bearer <your token>"
 ```
 
-and ask it, for example: *"Use modelshop. In the sample-box project, make the box 120 mm wide
-and show me the renders."* or *"Create a modelshop project for a wall hook for a 25 mm rail."*
+Other MCP clients need the same two things: the URL `http://<host>:8090/mcp` (streamable
+HTTP) and an `Authorization: Bearer <token>` header. In a JSON config that is usually:
 
-Any MCP client that supports streamable HTTP with a bearer header works the same way.
+```json
+{
+  "mcpServers": {
+    "modelshop": {
+      "type": "http",
+      "url": "http://localhost:8090/mcp",
+      "headers": { "Authorization": "Bearer <your token>" }
+    }
+  }
+}
+```
 
-## Where to run it
+Then ask for something:
 
-Settings are in `.env`; `.env.example` documents all of them.
+> Use modelshop. In the sample-box project, make the box 120 mm wide and 20 mm tall, then
+> show me the renders.
 
-**On a home server, for the local network.** Set `MODELSHOP_BIND=0.0.0.0` and open
-`http://<server>:8090` from your devices. Traffic is plain HTTP, so use this on a network
-you trust. If only your own devices can reach it, `MODELSHOP_PUBLIC_READ=true` lets you
-browse without signing in.
+> Create a modelshop project for a wall hook that hangs on a 25 mm rail. I'll upload a
+> photo of the rail with the caliper on it.
 
-**Behind a VPN** (Tailscale, WireGuard and the like). Keep `MODELSHOP_BIND=127.0.0.1` and
-let the VPN's proxy forward to port 8090, or bind to the VPN address.
+The agent calls `guide` first, which tells it how to work: where files go, how to check a
+part, when to ask you for a measurement.
 
-**On a VPS with a public address.** Use HTTPS. The bundled Caddy setup gets a certificate
-automatically:
+### The tools
+
+| Tool | What it does |
+|---|---|
+| `guide` | Returns the instructions: workflow, layout, helper API, print-design rules |
+| `list_projects`, `create_project`, `get_project` | Find, create and inspect projects |
+| `read_file`, `write_file`, `edit_file` | Work on scripts and docs; photos and renders come back as images |
+| `run` | Execute a script or inline Python in the sandbox and return output plus images |
+| `publish` | Commit the current state and mark it finished in the web UI |
+
+## Configuration
+
+Everything is set in `.env`. `init.sh` creates it from `.env.example`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MODELSHOP_TOKEN` | generated | The secret for agents, uploads and edits, and the sign-in for the web UI |
+| `MODELSHOP_PUBLIC_READ` | `false` | `true` lets anyone who can reach the server browse and download without signing in |
+| `MODELSHOP_BIND` | `127.0.0.1` | Address to listen on. `0.0.0.0` exposes it to your network |
+| `MODELSHOP_PORT` | `8090` | Port for the web UI and the MCP endpoint |
+| `MODELSHOP_DATA` | `./projects` | Where project folders are stored |
+| `MODELSHOP_SLICER` | `bambu` | `bambu`, `orca` or `none`: which "Open in" button to show |
+| `MODELSHOP_BED` | `256x256x256` | Your printer's build volume in mm, for the print check and the viewer grid |
+| `MODELSHOP_RUNNER_CPUS`, `MODELSHOP_RUNNER_MEM` | `2`, `4g` | Limits for the sandbox |
+| `MODELSHOP_DOMAIN` | empty | Host name for the optional HTTPS setup |
+
+Describe your printer and materials in `guides/printer.md`. Agents read that file before
+they design anything.
+
+## Deploying
+
+On a home server, set `MODELSHOP_BIND=0.0.0.0` and open `http://<server>:8090` from your
+devices. This is plain HTTP, so use it on a network you trust. If only your own devices can
+reach the server, `MODELSHOP_PUBLIC_READ=true` saves you the sign-in.
+
+Behind a VPN such as Tailscale or WireGuard, keep the default bind address and let the VPN
+forward to port 8090, or bind to the VPN interface.
+
+On a VPS with a public address, use HTTPS. The Caddy overlay gets a certificate from Let's
+Encrypt:
 
 ```sh
-# in .env: MODELSHOP_DOMAIN=models.example.com   (DNS must point at the server)
+# .env: MODELSHOP_DOMAIN=models.example.com, with DNS pointing at the server
 docker compose -f compose.yaml -f compose.caddy.yaml up -d --build
 ```
 
-Keep `MODELSHOP_PUBLIC_READ=false` there, so that viewing needs the token as well.
+Leave `MODELSHOP_PUBLIC_READ=false` there.
 
-To deploy from your workstation to a server over SSH in one step:
+To push a checkout from your workstation to a server over SSH and build it there, run
 `deploy/deploy.sh <ssh-host> [remote-dir]`.
 
 ## Security
 
-Read this before exposing the service.
+- The token is the only credential. Anyone who has it can run Python in the sandbox and
+  read or change every project. Use HTTPS or a VPN on any network that is not yours.
+- The sandbox container has no internet or LAN access, no Linux capabilities, a read-only
+  image, and limits on CPU, memory and processes. It can see all projects. It is a
+  container and not a virtual machine, which is enough for your own agents and too little
+  for strangers.
+- By default nothing is readable without the token or a signed-in browser session. The
+  slicer button uses a link that expires after 12 hours, because a slicer cannot sign in.
+- Agents read whatever is in a project, including READMEs and photos. A project you import
+  from someone else is untrusted input to your agent.
 
-- The token is the only credential. Whoever has it can run Python in the sandbox, and read
-  and change every project. Use HTTPS or a VPN whenever the network is not yours.
-- The sandbox container has no internet or LAN access, no capabilities, a read-only image,
-  and CPU, memory and process limits. It does see all projects. It is a container, not a
-  virtual machine: this is built for running your own agents, not untrusted users.
-- With `MODELSHOP_PUBLIC_READ=false` (the default) nothing is readable without the token or
-  a signed-in browser session. Slicer buttons use links that expire after 12 hours.
-- Agents read files that you put into projects (READMEs, photos). Treat a project you
-  import from someone else like any other untrusted input to an agent.
+## Day to day
 
-## Using it
+Reference photos go in through the References tab of a project, straight from a phone
+camera if you like. The agent sees them with `read_file`.
 
-- **Your printer**: edit `guides/printer.md` and set `MODELSHOP_BED` in `.env`.
-- **Reference photos**: upload them on a project's References tab (it works from a phone
-  camera); the agent sees them through `read_file`.
-- **Existing models**: `deploy/import_project.sh <folder> <slug> "Title"` on the server
-  copies a folder in, measures the models and renders a cover.
-- **More Python packages** for model scripts: add them to `runner/pyproject.toml`, run
-  `uv lock` in `runner/`, rebuild.
-- **Backups**: copy the projects folder (`MODELSHOP_DATA`). That is all the state there is.
-- **Updating**: `git pull && docker compose up -d --build`.
+To bring in models you already have, run this on the server:
 
-## How it is built
+```sh
+deploy/import_project.sh <folder> <slug> "Title"
+```
 
-`docs/ARCHITECTURE.md` has the details. In short:
+It copies the folder, measures the models under `out/` and renders a cover image.
+
+Model scripts sometimes need a Python package the sandbox lacks. Add it to
+`runner/pyproject.toml`, run `uv lock` in `runner/` and rebuild.
+
+The projects folder is all the state there is. Back it up by copying it. Update the
+service with `git pull && docker compose up -d --build`.
+
+## How it works
 
 ```
 agent ──MCP /mcp──▶ app (FastAPI) ──▶ runner (sandbox: build123d, trimesh, studio)
@@ -116,16 +219,19 @@ browser ──REST────▶ app (web UI)          │
                       └── projects folder ┘   plain files, one git repo per project
 ```
 
-| Folder | What |
+| Folder | Contents |
 |---|---|
-| `app/` | FastAPI: project store, REST API, MCP endpoint, serves the web UI |
-| `runner/` | Sandbox image: job server and the `studio` library that scripts import |
-| `web/` | Svelte 5 + three.js single-page UI |
-| `guides/` | What the `guide` tool tells agents |
+| `app/` | FastAPI: project store, REST API, MCP endpoint, static web UI |
+| `runner/` | Sandbox image: job server and `studio`, the helper library scripts import |
+| `web/` | Svelte 5 and three.js single-page UI |
+| `guides/` | What the `guide` tool returns to agents |
 | `samples/` | Projects installed on the first start |
 | `deploy/` | Caddy config, SSH deploy script, import script |
 
-## Developing
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design decisions, the on-disk
+layout and the REST API.
+
+## Development
 
 ```sh
 (cd runner && MODELSHOP_PROJECTS=/tmp/projects uv run uvicorn runner_server.app:app --port 8001)
@@ -135,15 +241,15 @@ browser ──REST────▶ app (web UI)          │
 MODELSHOP_TOKEN=dev app/.venv/bin/python app/tests/e2e_mcp.py   # end to end through MCP
 ```
 
-Started like this, the runner is an ordinary process with network access; the isolation
-comes from `compose.yaml`.
+Run this way, the runner is an ordinary process with network access. The isolation comes
+from `compose.yaml`.
 
 ## Status
 
-A personal project, shared as it is. It has been run on x86-64 Linux; the dependencies also
-publish arm64 builds, which are untested here. The Caddy setup and the OrcaSlicer button
-have not been tried against a real deployment yet.
+This is a personal project, shared as it is. It runs on x86-64 Linux. The dependencies
+publish arm64 builds as well, but nobody has tried them here. The Caddy overlay and the
+OrcaSlicer button are also untested against a real deployment, so expect to adjust them.
 
 ## License
 
-MIT, see `LICENSE`.
+[MIT](LICENSE)
