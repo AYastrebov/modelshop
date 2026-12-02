@@ -9,7 +9,6 @@ dependencies = [
     "bd-warehouse>=0.2",
     "ezdxf",
     "svgpathtools",
-    "lib3mf",
     # meshes
     "trimesh>=4.5",
     "manifold3d",
