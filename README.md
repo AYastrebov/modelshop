@@ -85,9 +85,12 @@ You need Docker with the compose plugin, about 3 GB of disk for the images and 4
 ```sh
 git clone https://github.com/AYastrebov/modelshop.git
 cd modelshop
-./init.sh                         # writes .env with a random token, creates ./projects
-docker compose up -d --build      # the first build takes several minutes
+./init.sh                                        # writes .env with a random token, creates ./projects
+docker compose pull && docker compose up -d      # published images from ghcr.io
 ```
+
+To build the images from the checkout instead, run `docker compose up -d --build`. The
+first build takes several minutes.
 
 Open <http://localhost:8090> and sign in with the token that `init.sh` printed. It is also
 in `.env` as `MODELSHOP_TOKEN`. The sample box is built on the first start, so the gallery
@@ -152,6 +155,7 @@ Everything is set in `.env`. `init.sh` creates it from `.env.example`.
 | `MODELSHOP_SLICER` | `bambu` | `bambu`, `orca` or `none`: which "Open in" button to show |
 | `MODELSHOP_BED` | `256x256x256` | Your printer's build volume in mm, for the print check and the viewer grid |
 | `MODELSHOP_RUNNER_CPUS`, `MODELSHOP_RUNNER_MEM` | `2`, `4g` | Limits for the sandbox |
+| `MODELSHOP_VERSION` | `latest` | Image tag to run |
 | `MODELSHOP_DOMAIN` | empty | Host name for the optional HTTPS setup |
 
 Describe your printer and materials in `guides/printer.md`. Agents read that file before
@@ -171,7 +175,7 @@ Encrypt:
 
 ```sh
 # .env: MODELSHOP_DOMAIN=models.example.com, with DNS pointing at the server
-docker compose -f compose.yaml -f compose.caddy.yaml up -d --build
+docker compose -f compose.yaml -f compose.caddy.yaml up -d
 ```
 
 Leave `MODELSHOP_PUBLIC_READ=false` there.
@@ -206,10 +210,15 @@ deploy/import_project.sh <folder> <slug> "Title"
 It copies the folder, measures the models under `out/` and renders a cover image.
 
 Model scripts sometimes need a Python package the sandbox lacks. Add it to
-`runner/pyproject.toml`, run `uv lock` in `runner/` and rebuild.
+`runner/pyproject.toml`, run `uv lock` in `runner/` and rebuild with
+`docker compose up -d --build`.
 
 The projects folder is all the state there is. Back it up by copying it. Update the
-service with `git pull && docker compose up -d --build`.
+service with `git pull && docker compose pull && docker compose up -d`.
+
+Images are published to `ghcr.io/ayastrebov/modelshop-app` and
+`ghcr.io/ayastrebov/modelshop-runner` for amd64 and arm64. `latest` follows the main
+branch; set `MODELSHOP_VERSION` in `.env` to pin a release tag.
 
 ## How it works
 
