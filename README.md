@@ -93,7 +93,7 @@ Slicing stays on your computer. The server produces STL, STEP and 3MF.
 
 ## Quick start
 
-You need an x86-64 Linux machine with Docker and the compose plugin, about 3 GB of disk for the images and 4 GB of RAM.
+You need a Linux machine with Docker and the compose plugin, about 3 GB of disk for the images and 4 GB of RAM.
 
 ```sh
 git clone https://github.com/AYastrebov/modelshop.git
@@ -231,7 +231,7 @@ The projects folder is all the state there is. Back it up by copying it. Update 
 service with `git pull && docker compose pull && docker compose up -d`.
 
 Images are published to `ghcr.io/ayastrebov/modelshop-app` and
-`ghcr.io/ayastrebov/modelshop-runner` for x86-64. `latest` follows the main
+`ghcr.io/ayastrebov/modelshop-runner` for x86-64 and arm64. `latest` follows the main
 branch; set `MODELSHOP_VERSION` in `.env` to pin a release tag.
 
 ## How it works
@@ -269,10 +269,9 @@ from `compose.yaml`.
 
 ## Status
 
-This is a personal project, shared as it is. It runs on x86-64 Linux only: lib3mf, which
-build123d depends on, has no Linux arm64 build, so the sandbox image cannot be built for
-arm64 servers such as a Raspberry Pi. The Caddy overlay and the OrcaSlicer button are
-untested against a real deployment, so expect to adjust them.
+This is a personal project, shared as it is. It runs on x86-64 Linux. Images are also
+built for arm64, but nobody has run them yet. The Caddy overlay and the OrcaSlicer button
+are untested against a real deployment as well, so expect to adjust them.
 
 ## License
 
