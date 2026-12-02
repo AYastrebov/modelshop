@@ -1,5 +1,7 @@
 # modelshop: web UI + MCP endpoint (app) and the sandbox that runs modelling scripts (runner).
 # Settings come from .env; ./init.sh creates it. See README.md.
+#   docker compose pull && docker compose up -d     published images
+#   docker compose up -d --build                    build from this checkout
 name: modelshop
 
 services:
@@ -7,7 +9,7 @@ services:
     build:
       context: .
       dockerfile: app/Dockerfile
-    image: modelshop-app:local
+    image: ghcr.io/ayastrebov/modelshop-app:${MODELSHOP_VERSION:-latest}
     restart: unless-stopped
     user: "${MODELSHOP_UID:-1000}:${MODELSHOP_GID:-1000}"
     environment:
@@ -36,7 +38,7 @@ services:
   runner:
     build:
       context: ./runner
-    image: modelshop-runner:local
+    image: ghcr.io/ayastrebov/modelshop-runner:${MODELSHOP_VERSION:-latest}
     restart: unless-stopped
     user: "${MODELSHOP_UID:-1000}:${MODELSHOP_GID:-1000}"
     environment:
