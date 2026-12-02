@@ -1,6 +1,9 @@
 <script lang="ts">
   import { ApiError, archiveUrl, Cancelled, deleteFile, getProject, rawUrl, thumbUrl, uploadFiles } from '../lib/api';
-  import { ago, basename, bytes, date, dateTime, dirname, duration } from '../lib/format';
+  import { auth } from '../lib/auth.svelte';
+  import { ago, basename, bytes, date, dateTime, dims, dirname, duration, volume } from '../lib/format';
+  import { param, refine, route } from '../lib/router.svelte';
+  import { openInSlicer, slicerName } from '../lib/slicer';
   import type { FileEntry, ProjectDetail } from '../lib/types';
   import EditDialog from './EditDialog.svelte';
   import Lightbox from './Lightbox.svelte';
@@ -10,13 +13,13 @@
 
   let { slug }: { slug: string } = $props();
 
-  type Tab = 'description' | 'spec' | 'printing' | 'prints' | 'previews' | 'refs' | 'files' | 'activity';
+  const TABS = ['description', 'spec', 'printing', 'prints', 'checks', 'previews', 'refs', 'files', 'activity'] as const;
+  type Tab = (typeof TABS)[number];
 
   let project = $state<ProjectDetail | null>(null);
   let error = $state('');
   let missing = $state(false);
   let selected = $state(0);
-  let tab = $state<Tab>('description');
   let editing = $state(false);
   let lightbox = $state<{ images: { src: string; path: string }[]; index: number } | null>(null);
   let stageImage = $state(0);
@@ -37,8 +40,9 @@
       const p = await getProject(slug);
       project = p;
       if (!quiet || selected >= p.models.length) {
-        // open on a model the viewer can show
-        selected = Math.max(0, p.models.findIndex((m) => m.view_path));
+        // open on the model named in the URL, else on one the viewer can show
+        const named = p.models.findIndex((m) => m.name === param('m'));
+        selected = named >= 0 ? named : Math.max(0, p.models.findIndex((m) => m.view_path));
       }
       if (stageImage >= p.previews.length) stageImage = 0;
     } catch (e) {
@@ -62,6 +66,57 @@
     return ext === 'stl' || ext === '3mf' ? ext : null;
   });
 
+  // the open tab and the model on show are part of the address: reload, back and shared links keep them
+  const tab = $derived.by<Tab>(() => {
+    const wanted = route.hash.slice(1) as Tab;
+    return TABS.includes(wanted) && tabs.some((t) => t.id === wanted) ? wanted : 'description';
+  });
+  const showTab = (id: Tab) => refine({}, id === 'description' ? '' : id);
+  function choose(index: number) {
+    selected = index;
+    const name = project?.models[index]?.name;
+    refine({ m: index === 0 || !name ? null : name });
+  }
+
+  const slicer = $derived(auth.info ? slicerName() : null);
+  /** The file a slicer should get: a 3MF keeps parts and colours, STL is the fallback. */
+  const sendFile = $derived(
+    model ? (['3mf', 'stl', 'step'] as const).map((f) => model.files.find((x) => x.format === f)).find(Boolean) : undefined,
+  );
+
+  const verdict = $derived.by(() => {
+    const r = project?.report;
+    if (!r) return null;
+    const c = r.counts;
+    const claims = c.claims ?? 0;
+    const failed = c.failed ?? 0;
+    const warnings = c.open_warnings ?? 0;
+    if (r.crashed) return { ok: false, text: 'The last run stopped on an error' };
+    if (failed) return { ok: false, text: `${failed} of ${claims} ${claims === 1 ? 'claim' : 'claims'} ${failed === 1 ? 'fails' : 'fail'}` };
+    if (warnings) return { ok: false, text: `${warnings} open ${warnings === 1 ? 'warning' : 'warnings'}` };
+    const parts = c.checked ?? 0;
+    const bits = [];
+    if (claims) bits.push(`${claims} ${claims === 1 ? 'claim holds' : 'claims hold'}`);
+    if (parts) bits.push(`${parts} ${parts === 1 ? 'part' : 'parts'} checked`);
+    return bits.length ? { ok: true, text: bits.join(', ') } : null;
+  });
+  const shown = (value: unknown) => (value == null || typeof value === 'object' ? '' : String(value));
+
+  let stage = $state<HTMLElement>();
+  $effect(() => {
+    const el = stage;
+    if (!el) return;
+    const place = () => el.style.setProperty('--stick', `${Math.min(68, window.innerHeight - el.offsetHeight - 16)}px`);
+    const observer = new ResizeObserver(place);
+    observer.observe(el);
+    window.addEventListener('resize', place);
+    place();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', place);
+    };
+  });
+
   const tabs = $derived.by(() => {
     const p = project;
     if (!p) return [];
@@ -69,6 +124,7 @@
     if (p.spec) list.push({ id: 'spec', label: 'Spec' });
     if (p.printing) list.push({ id: 'printing', label: 'Printing' });
     if (p.prints) list.push({ id: 'prints', label: 'Print log' });
+    if (p.report) list.push({ id: 'checks', label: 'Checks' });
     list.push(
       { id: 'previews', label: 'Previews', count: p.previews.length },
       { id: 'refs', label: 'References', count: p.refs.length },
@@ -166,24 +222,23 @@
       <a class="back" href="/">‹ All projects</a>
       <div class="title-row">
         <h1>{p.title || p.slug}</h1>
-        <span class="badge {p.status}">{p.status}</span>
+        {#if p.status === 'draft'}<span class="badge draft">Draft</span>{/if}
         <span class="grow"></span>
         <button class="btn small" onclick={() => (editing = true)}>Edit</button>
       </div>
       {#if p.description}<p class="desc">{p.description}</p>{/if}
-      <div class="meta">
-        {#each p.tags as t (t)}<span class="chip">{t}</span>{/each}
-        <span class="muted" title={dateTime(p.updated)}>updated {ago(p.updated)}</span>
-        {#if p.published_at}<span class="muted" title={dateTime(p.published_at)}>published {date(p.published_at)}</span>{/if}
-        <span class="muted mono">{p.slug}</span>
-      </div>
+      <p class="meta muted num">
+        <span title={dateTime(p.updated)}>Updated {ago(p.updated)}</span>
+        {#if p.published_at}<span title={dateTime(p.published_at)}>published {date(p.published_at)}</span>{/if}
+        {#each p.tags as t (t)}<a class="tag" href="/?tag={encodeURIComponent(t)}">{t}</a>{/each}
+      </p>
     </section>
 
-    <section class="stage">
+    <section class="stage" bind:this={stage}>
       {#if p.models.length}
         <div class="frame">
           {#if model?.view_path && viewFormat}
-            <Viewer url={rawUrl(slug, model.view_path)} format={viewFormat} />
+            <Viewer url={rawUrl(slug, model.view_path)} format={viewFormat} name={model.name} />
           {:else}
             <div class="state">
               <p>No 3D preview for <b>{model?.name}</b>.</p>
@@ -191,8 +246,44 @@
             </div>
           {/if}
         </div>
-        <h2 class="section">Models <span class="muted">{p.models.length}</span></h2>
-        <ModelList {slug} models={p.models} bind:selected />
+        {#if model}
+          <!-- the title block of the drawing: what is on show, its size, and the way to the printer -->
+          <div class="block">
+            {#if verdict}
+              <a class="verdict" class:bad={!verdict.ok} href="#checks">
+                <span aria-hidden="true">{verdict.ok ? '✓' : '✕'}</span>
+                {verdict.text}
+              </a>
+            {/if}
+            <div class="what">
+              <h2 class="part">{model.name}</h2>
+              <p class="size num">
+                {#if model.dims}<span>{dims(model.dims)}</span>{/if}
+                {#if model.volume_cm3 != null}<span class="muted">{volume(model.volume_cm3)}</span>{/if}
+              </p>
+              {#if model.note}<p class="note">{model.note}</p>{/if}
+            </div>
+            <div class="send">
+              {#if slicer && sendFile}
+                <button class="btn" class:primary={!verdict || verdict.ok} onclick={() => openInSlicer(slug, sendFile.path).catch(() => {})}>
+                  Open in {slicer}
+                </button>
+              {/if}
+              <p class="get">
+                <span class="muted">Download</span>
+                {#each model.files as f (f.path)}
+                  <a href={rawUrl(slug, f.path, true)} download>{f.format.toUpperCase()} <span class="muted num kb">{bytes(f.size)}</span></a>
+                {/each}
+              </p>
+            </div>
+          </div>
+        {/if}
+        {#if p.models.length > 1}
+          <ModelList
+            models={p.models}
+            bind:selected={() => selected, (i) => choose(i)}
+          />
+        {/if}
       {:else if previewImages.length}
         <div class="frame">
           <button
@@ -226,7 +317,7 @@
     <section class="info">
       <div class="tabs" role="tablist">
         {#each tabs as t (t.id)}
-          <button role="tab" aria-selected={tab === t.id} class:on={tab === t.id} onclick={() => (tab = t.id)}>
+          <button role="tab" aria-selected={tab === t.id} class:on={tab === t.id} onclick={() => showTab(t.id)}>
             {t.label}{#if t.count}<span class="count">{t.count}</span>{/if}
           </button>
         {/each}
@@ -239,7 +330,7 @@
 
         {#if tab === 'description'}
           {#if p.readme}
-            <Markdown source={p.readme} {slug} file="README.md" />
+            <Markdown source={p.readme} {slug} file="README.md" skipTitle={p.title} />
           {:else}
             <div class="state">
               <p>No README yet.</p>
@@ -252,6 +343,48 @@
           <Markdown source={p.spec} {slug} file="SPEC.md" />
         {:else if tab === 'prints' && p.prints}
           <Markdown source={p.prints} {slug} file="PRINTS.md" />
+        {:else if tab === 'checks' && p.report}
+          {@const r = p.report}
+          <p class="checked muted num">
+            What the last run of the model scripts verified{#if r.time}, <span title={dateTime(r.time)}>{ago(r.time)}</span>{/if}.
+          </p>
+          {#if r.crashed}<p class="form-error">The run stopped on an error, so this list is incomplete.</p>{/if}
+          <h3 class="section">Claims</h3>
+          {#if r.claims.length}
+            <ul class="claims">
+              {#each r.claims as c (c.id)}
+                <li class:bad={!c.ok}>
+                  <span class="mark">{c.ok ? 'holds' : 'fails'}</span>
+                  <span class="id mono">{c.id}</span>
+                  <span class="val num">{#if !c.ok && c.detail}{c.detail}{:else}{shown(c.value) || c.detail}{#if c.expected}<span class="muted">{' · '}expected {c.expected}</span>{/if}{/if}</span>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="muted">The scripts state no claims about how the parts fit together.</p>
+          {/if}
+          <h3 class="section">Printability</h3>
+          {#if r.checks.length}
+            <ul class="claims">
+              {#each r.checks as c (c.name)}
+                {#each c.warnings as w (w.code)}
+                  <li class:bad={!w.accepted}>
+                    <span class="mark">{w.accepted ? 'accepted' : 'warning'}</span>
+                    <span class="id mono">{c.name}</span>
+                    <span class="val">{w.message}{#if w.accepted}<span class="muted">{' · '}{w.accepted}</span>{/if}</span>
+                  </li>
+                {:else}
+                  <li>
+                    <span class="mark">clean</span>
+                    <span class="id mono">{c.name}</span>
+                    <span class="val muted">no warnings</span>
+                  </li>
+                {/each}
+              {/each}
+            </ul>
+          {:else}
+            <p class="muted">No part went through the printability check.</p>
+          {/if}
         {:else if tab === 'previews'}
           {#if previewImages.length}
             <div class="thumbs">
@@ -442,10 +575,8 @@
     }
     .stage {
       position: sticky;
-      top: 68px;
-      max-height: calc(100dvh - 84px);
-      overflow-y: auto;
-      scrollbar-width: thin;
+      /* set from its height: a stage taller than the window sticks by its bottom edge instead of its top */
+      top: var(--stick, 68px);
     }
   }
 
@@ -478,8 +609,20 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.35rem 0.75rem;
-    font-size: 0.83rem;
+    gap: 0.1rem 0.85rem;
+    font-size: 0.85rem;
+  }
+  .meta .tag {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    color: var(--muted);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--muted) 45%, transparent);
+    text-underline-offset: 3px;
+  }
+  .meta .tag:hover {
+    color: var(--text);
   }
 
   .frame {
@@ -493,7 +636,8 @@
   }
   @media (max-width: 979px) {
     .frame {
-      height: min(58dvh, 100vw);
+      /* under half the screen: a finger on the model turns it, so the page needs room to be scrolled */
+      height: min(46dvh, 100vw);
       margin-inline: calc(-1 * max(1rem, env(safe-area-inset-left)));
       border-inline: 0;
       border-radius: 0;
@@ -542,12 +686,141 @@
     font-size: 0.85rem;
   }
   .section {
-    margin: 1rem 0 0.5rem;
-    font-size: 0.8rem;
+    margin: 1.4rem 0 0.4rem;
+    font-size: 0.95rem;
     font-weight: 650;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+  }
+
+  /* title block */
+  .block {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.75rem 1.25rem;
+    padding: 0.75rem 0.1rem 1rem;
+  }
+  .part {
+    font-size: 1.15rem;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  .size {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.9rem;
+    margin-top: 0.15rem;
+    font-family: var(--mono);
+    font-size: 0.95rem;
+  }
+  .block .note {
+    margin-top: 0.3rem;
     color: var(--muted);
+    font-size: 0.87rem;
+  }
+  .send {
+    display: grid;
+    justify-items: end;
+    gap: 0.45rem;
+  }
+  .get {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 0.85rem;
+    font-size: 0.87rem;
+  }
+  .get a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    min-height: 28px;
+    font-weight: 600;
+  }
+  .get .kb {
+    font-weight: 400;
+  }
+  /* the state of the checks is read before the way to the printer */
+  .verdict {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    min-height: 36px;
+    padding: 0.3rem 0.75rem;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--ok) 12%, transparent);
+    color: var(--ok);
+    font-weight: 600;
+  }
+  .verdict.bad {
+    background: color-mix(in srgb, var(--err) 14%, transparent);
+    color: var(--err);
+  }
+  .verdict::after {
+    content: 'Details';
+    margin-left: auto;
+    font-size: 0.85rem;
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .verdict:hover {
+    text-decoration: none;
+  }
+  @media (max-width: 560px) {
+    .block {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .send {
+      justify-items: stretch;
+    }
+    .get {
+      justify-content: flex-start;
+    }
+  }
+  @media (pointer: coarse) {
+    .get a,
+    .verdict {
+      min-height: var(--tap);
+    }
+  }
+
+  /* checks tab */
+  .checked {
+    font-size: 0.9rem;
+  }
+  .claims {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--border);
+  }
+  .claims li {
+    display: grid;
+    grid-template-columns: 5.2em minmax(0, 1fr);
+    gap: 0 0.75rem;
+    padding: 0.45rem 0.1rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.9rem;
+  }
+  .claims .mark {
+    grid-row: span 2;
+    color: var(--ok);
+    font-weight: 600;
+  }
+  .claims li.bad .mark {
+    color: var(--err);
+  }
+  .claims .id {
+    overflow-wrap: anywhere;
+  }
+  .claims .val {
+    grid-column: 2;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .claims li.bad .val {
+    color: var(--text);
   }
   .panel > .section:first-child {
     margin-top: 0;
@@ -559,6 +832,9 @@
     overflow-x: auto;
     border-bottom: 1px solid var(--border);
     scrollbar-width: none;
+    /* more tabs than fit: the row scrolls, and the fading edge says so */
+    mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+    padding-right: 2rem;
   }
   .tabs::-webkit-scrollbar {
     display: none;

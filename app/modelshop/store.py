@@ -261,6 +261,7 @@ class Store:
             **self.summary(slug, files),
             "readme": text("README.md"),
             "printing": text("PRINTING.md"),
+            "report": self.report(slug),
             "spec": text(SPEC),
             "prints": text(PRINTS),
             "models": self._models(slug, files),
@@ -286,6 +287,24 @@ class Store:
             run["failed"] = (summary or {}).get("failed", 0)
             runs.append(run)
         return runs
+
+    def report(self, slug: str) -> dict[str, Any] | None:
+        """What the last run verified (out/report.json), for the project page."""
+        path = self.root / slug / "out" / "report.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        return {
+            "time": _iso(data["time"]) if isinstance(data.get("time"), (int, float)) else None,
+            "crashed": bool(data.get("crashed")),
+            "counts": data.get("counts") or {},
+            "claims": [{"id": c.get("id", ""), "ok": bool(c.get("ok")), "value": c.get("value"),
+                        "expected": c.get("expected") or "", "detail": c.get("detail") or ""}
+                       for c in data.get("claims") or []],
+            "checks": [{"name": c.get("name", ""), "warnings": c.get("warnings") or []}
+                       for c in data.get("checks") or []],
+        }
 
     def verification(self, slug: str) -> list[str]:
         """Reasons the latest run does not back a publish. Empty means it does."""

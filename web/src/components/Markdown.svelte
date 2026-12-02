@@ -1,8 +1,20 @@
 <script lang="ts">
   import { renderMarkdown } from '../lib/markdown';
 
-  let { source, slug, file = 'README.md' }: { source: string; slug: string; file?: string } = $props();
-  const html = $derived(renderMarkdown(source, slug, file));
+  let {
+    source,
+    slug,
+    file = 'README.md',
+    skipTitle = '',
+  }: { source: string; slug: string; file?: string; skipTitle?: string } = $props();
+
+  // A README usually opens with the project's name, which the page already shows as its heading.
+  const body = $derived.by(() => {
+    const match = /^\s*#\s+(.+?)\s*#*\s*(\r?\n|$)/.exec(source);
+    const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    return skipTitle && match && same(match[1], skipTitle) ? source.slice(match[0].length) : source;
+  });
+  const html = $derived(renderMarkdown(body, slug, file));
 </script>
 
 <div class="md">{@html html}</div>
@@ -57,6 +69,14 @@
   .md :global(img) {
     height: auto;
     border-radius: var(--radius-sm);
+    outline: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+    outline-offset: -1px;
+  }
+  /* renders are drawn on white: take the glare off them on a dark page */
+  @media (prefers-color-scheme: dark) {
+    .md :global(img) {
+      filter: brightness(0.86);
+    }
   }
   .md :global(code) {
     padding: 0.1em 0.35em;
@@ -90,12 +110,12 @@
   .md :global(.table-wrap) {
     overflow-x: auto;
   }
+  /* tables fit the column and wrap their text; only a table of long unbreakable values scrolls */
   .md :global(table) {
-    width: max-content;
-    max-width: max(100%, 620px);
+    width: 100%;
     border-collapse: collapse;
     font-size: 0.92rem;
-    overflow-wrap: normal;
+    overflow-wrap: break-word;
   }
   .md :global(th),
   .md :global(td) {

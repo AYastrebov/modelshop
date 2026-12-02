@@ -60,19 +60,27 @@ export class ModelViewer {
     this.renderer = new WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     const canvas = this.renderer.domElement;
-    canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none';
+    canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none';
+    // reachable by keyboard: arrows turn the part, + and - zoom, 0 frames it again
+    canvas.tabIndex = 0;
+    canvas.addEventListener('keydown', this.onKey);
     host.append(canvas);
 
     // CAD convention: Z is up, the bed is the XY plane
     this.camera.up.set(0, 0, 1);
 
-    this.scene.add(new AmbientLight(0xffffff, 0.12), new HemisphereLight(0xffffff, 0x444450, 0.5));
-    // lights ride on the camera, so the part is lit from wherever you look at it
-    const key = new DirectionalLight(0xffffff, 1.15);
-    key.position.set(-1.1, 1.3, 0.7);
-    const fill = new DirectionalLight(0xffffff, 0.25);
-    fill.position.set(1, -0.4, 0.6);
-    this.camera.add(key, fill);
+    // Workshop lighting: the key light stays put above the bed, so faces keep their own
+    // brightness as the part turns and its shape reads. A weak light on the camera keeps
+    // whatever faces the viewer from going black.
+    this.scene.add(new AmbientLight(0xffffff, 0.1), new HemisphereLight(0xffffff, 0x3a3a44, 0.55));
+    const key = new DirectionalLight(0xffffff, 1.7);
+    key.position.set(-0.55, -0.85, 1.25);
+    const rim = new DirectionalLight(0xffffff, 0.45);
+    rim.position.set(0.9, 0.7, 0.4);
+    this.scene.add(key, rim);
+    const fill = new DirectionalLight(0xffffff, 0.3);
+    fill.position.set(0, 0, 1);
+    this.camera.add(fill);
     this.scene.add(this.camera);
 
     const grid = new GridHelper(bed(), 16, 0x8a8a94, 0x8a8a94);
@@ -148,8 +156,8 @@ export class ModelViewer {
       const material = new MeshStandardMaterial({
         color: geometry.hasAttribute('color') ? 0xffffff : 0xff8a24,
         vertexColors: geometry.hasAttribute('color'),
-        roughness: 0.62,
-        metalness: 0.05,
+        roughness: 0.7,
+        metalness: 0,
       });
       const mesh = new Mesh(geometry, material);
       // crease lines give flat-shaded CAD parts their shape; skip them on heavy meshes
@@ -208,6 +216,44 @@ export class ModelViewer {
     this.requestRender();
   }
 
+  private onKey = (e: KeyboardEvent): void => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const step = Math.PI / 24;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      offset.applyAxisAngle(new Vector3(0, 0, 1), e.key === 'ArrowLeft' ? -step : step);
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const right = new Vector3().crossVectors(offset, this.camera.up).normalize();
+      const turned = offset.clone().applyAxisAngle(right, e.key === 'ArrowUp' ? step : -step);
+      // stop short of looking straight down or up, where "left" and "right" lose their meaning
+      if (Math.abs(turned.clone().normalize().z) < 0.985) offset.copy(turned);
+    } else if (e.key === '+' || e.key === '=') {
+      offset.multiplyScalar(0.87);
+    } else if (e.key === '-' || e.key === '_') {
+      offset.multiplyScalar(1.15);
+    } else if (e.key === '0' || e.key === 'Home') {
+      e.preventDefault();
+      this.resetView();
+      return;
+    } else {
+      return;
+    }
+    e.preventDefault();
+    this.camera.position.copy(this.controls.target).add(offset);
+    this.controls.update();
+    this.requestRender();
+  };
+
+  /** Size of the model on show, in mm (x, y, z), or null while there is none. */
+  get modelSize(): [number, number, number] | null {
+    return this.model ? [this.size.x, this.size.y, this.size.z] : null;
+  }
+
+  setLabel(text: string): void {
+    this.renderer.domElement.setAttribute('aria-label', text);
+    this.renderer.domElement.setAttribute('role', 'img');
+  }
+
   setBedVisible(visible: boolean): void {
     this.bed.visible = visible;
     this.requestRender();
@@ -219,6 +265,7 @@ export class ModelViewer {
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
     this.controls.removeEventListener('change', this.requestRender);
+    this.renderer.domElement.removeEventListener('keydown', this.onKey);
     this.controls.dispose();
     this.clearModel();
     disposeObject(this.bed);

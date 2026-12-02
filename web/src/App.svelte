@@ -53,7 +53,9 @@
     align-items: center;
     gap: 0.75rem;
     height: 52px;
-    padding: 0 max(1rem, env(safe-area-inset-right)) 0 max(1rem, env(safe-area-inset-left));
+    /* the bar's content lines up with the page column on wide screens */
+    padding: 0 max(1rem, env(safe-area-inset-right), calc((100vw - 1500px) / 2 + 1rem)) 0
+      max(1rem, env(safe-area-inset-left), calc((100vw - 1500px) / 2 + 1rem));
     border-bottom: 1px solid var(--border);
     background: color-mix(in srgb, var(--bg) 88%, transparent);
     backdrop-filter: blur(10px);

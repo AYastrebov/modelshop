@@ -70,6 +70,8 @@ export interface ProjectDetail extends ProjectSummary {
   spec: string | null;
   /** PRINTS.md: results of real prints, newest first */
   prints: string | null;
+  /** what the last run of the model scripts verified */
+  report: Report | null;
   models: Model[];
   previews: string[];
   refs: FileEntry[];
@@ -84,4 +86,26 @@ export interface ProjectPatch {
   tags?: string[];
   cover?: string | null;
   status?: Status;
+}
+
+export interface Claim {
+  id: string;
+  ok: boolean;
+  value: unknown;
+  expected: string;
+  detail: string;
+}
+
+export interface CheckWarning {
+  code: string;
+  message: string;
+  accepted?: string;
+}
+
+export interface Report {
+  time: string | null;
+  crashed: boolean;
+  counts: { exports?: number; checked?: number; claims?: number; failed?: number; open_warnings?: number; accepted?: number };
+  claims: Claim[];
+  checks: { name: string; warnings: CheckWarning[] }[];
 }

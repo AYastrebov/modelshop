@@ -2,7 +2,10 @@
   import { onDestroy } from 'svelte';
   import type { ModelViewer, ViewFormat } from '../lib/viewer';
 
-  let { url, format }: { url: string; format: ViewFormat } = $props();
+  import { auth } from '../lib/auth.svelte';
+
+  let { url, format, name = 'model' }: { url: string; format: ViewFormat; name?: string } = $props();
+  const bedSize = $derived(auth.info?.bed ? `${auth.info.bed[0]} × ${auth.info.bed[1]} mm` : 'print');
 
   let host = $state<HTMLDivElement>();
   let viewer: ModelViewer | null = null;
@@ -28,7 +31,10 @@
           viewer ??= new mod.ModelViewer(target);
         }
         await viewer.load(u, f, (p) => mine === seq && (progress = p));
-        if (mine === seq) status = 'ready';
+        if (mine === seq) {
+          status = 'ready';
+          viewer.setLabel(`3D view of ${name}. Drag or use the arrow keys to turn it, plus and minus to zoom, 0 to reset.`);
+        }
       } catch (e) {
         if (mine !== seq) return;
         status = 'error';
@@ -63,8 +69,8 @@
     </div>
   {/if}
   <div class="controls">
-    <button class="btn small" onclick={toggleBed} aria-pressed={bed} title="Show or hide the 256 × 256 mm bed">Bed</button>
-    <button class="btn small" onclick={() => viewer?.resetView()} title="Reset the view">Reset view</button>
+    <button class="btn small" onclick={toggleBed} aria-pressed={bed} title="Show or hide the {bedSize} bed">Bed</button>
+    <button class="btn small" onclick={() => viewer?.resetView()}>Reset view</button>
   </div>
 </div>
 
@@ -74,11 +80,15 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--stage) 80%, var(--surface-3)), var(--stage));
+    background: var(--stage);
   }
   .canvas {
     position: absolute;
     inset: 0;
+  }
+  .canvas :global(canvas:focus-visible) {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
   }
   .overlay {
     position: absolute;

@@ -13,30 +13,27 @@
 
   const step = (d: number) => (index = (index + d + images.length) % images.length);
 
+  // A real dialog: the browser traps focus inside it, closes it on Escape and
+  // returns focus to the thumbnail that opened it.
+  let dialog = $state<HTMLDialogElement>();
+  $effect(() => {
+    if (dialog && !dialog.open) dialog.showModal();
+  });
+
   function key(e: KeyboardEvent) {
-    if (e.key === 'Escape') onclose();
-    else if (e.key === 'ArrowLeft' && many) step(-1);
+    if (e.key === 'ArrowLeft' && many) step(-1);
     else if (e.key === 'ArrowRight' && many) step(1);
   }
-
-  $effect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => (document.body.style.overflow = prev);
-  });
 </script>
 
-<svelte:window onkeydown={key} />
-
 {#if current}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div
+  <dialog
     class="lightbox"
-    role="dialog"
-    aria-modal="true"
     aria-label="Image viewer"
-    tabindex="-1"
-    onclick={(e) => e.target === e.currentTarget && onclose()}
+    bind:this={dialog}
+    onclose={onclose}
+    onkeydown={key}
+    onclick={(e) => e.target === e.currentTarget && dialog?.close()}
     ontouchstart={(e) => (startX = e.touches[0].clientX)}
     ontouchend={(e) => {
       const dx = e.changedTouches[0].clientX - startX;
@@ -46,25 +43,32 @@
     <img src={current.src} alt={basename(current.path)} />
     <div class="top">
       <span class="name mono">{current.path}{many ? `  ·  ${index + 1} / ${images.length}` : ''}</span>
-      <a class="btn small" href={current.full ?? current.src} target="_blank" rel="noopener">Open</a>
-      <button class="btn small" onclick={onclose} aria-label="Close">✕</button>
+      <a class="btn small" href={current.full ?? current.src} target="_blank" rel="noopener">Open original</a>
+      <button class="btn small" onclick={() => dialog?.close()}>Close</button>
     </div>
     {#if many}
       <button class="nav prev" onclick={() => step(-1)} aria-label="Previous image">‹</button>
       <button class="nav next" onclick={() => step(1)} aria-label="Next image">›</button>
     {/if}
-  </div>
+  </dialog>
 {/if}
 
 <style>
   .lightbox {
     position: fixed;
     inset: 0;
-    z-index: 100;
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    padding: 3.5rem 0.5rem 1rem;
+    border: 0;
+    background: rgb(0 0 0 / 0.92);
+  }
+  .lightbox[open] {
     display: grid;
     place-items: center;
-    padding: 3.5rem 0.5rem 1rem;
-    background: rgb(0 0 0 / 0.9);
   }
   img {
     max-width: 100%;

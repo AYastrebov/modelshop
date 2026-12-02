@@ -133,7 +133,11 @@ Signed link instead of a credential: `PUT /api/upload/{ticket}/{slug}/{path}` an
 ## Web UI (`web/`)
 
 Vite, Svelte 5, TypeScript; three.js is loaded only when a model is shown; `marked` and
-DOMPurify render markdown. Routes: `/` (gallery) and `/p/:slug`. The slicer button builds a
+DOMPurify render markdown. Routes: `/` (gallery) and `/p/:slug`. Search and tag filters
+(`?q=`, `?tag=`), the model on show (`?m=`) and the open tab (`#checks`) are part of the
+URL. Under the viewer sits a title block for the selected part: check status from
+`out/report.json`, name, size, and the slicer button, which loses its emphasis while a
+check fails. A Checks tab lists every claim and printability warning of the last run. The slicer button builds a
 URL-scheme link (`bambustudioopen://`, `bambustudio://open?file=` or
 `orcaslicer://open?file=`) around an absolute file URL; the slicer downloads the file
 itself. It is hidden on phones.

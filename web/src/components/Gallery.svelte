@@ -1,12 +1,15 @@
 <script lang="ts">
   import { listProjects, thumbUrl } from '../lib/api';
   import { ago, dateTime } from '../lib/format';
+  import { param, refine } from '../lib/router.svelte';
   import type { ProjectSummary } from '../lib/types';
 
   let projects = $state<ProjectSummary[] | null>(null);
   let error = $state('');
-  let query = $state('');
-  let activeTags = $state<string[]>([]);
+
+  // the search and the tag filter live in the URL, so a filtered view can be bookmarked and shared
+  const query = $derived(param('q'));
+  const activeTags = $derived(param('tag').split(',').filter(Boolean));
 
   async function load() {
     error = '';
@@ -26,7 +29,7 @@
   const tags = $derived.by(() => {
     const count = new Map<string, number>();
     for (const p of projects ?? []) for (const t of p.tags) count.set(t, (count.get(t) ?? 0) + 1);
-    return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t);
+    return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   });
 
   const shown = $derived.by(() => {
@@ -40,18 +43,49 @@
       .sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0));
   });
 
+  const filtered = $derived(query !== '' || activeTags.length > 0);
+
   function toggleTag(t: string) {
-    activeTags = activeTags.includes(t) ? activeTags.filter((x) => x !== t) : [...activeTags, t];
+    const next = activeTags.includes(t) ? activeTags.filter((x) => x !== t) : [...activeTags, t];
+    refine({ tag: next.join(',') || null });
+  }
+
+  let searchBox = $state<HTMLInputElement>();
+  function shortcut(e: KeyboardEvent) {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as Element | null)?.tagName ?? '');
+    if (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      searchBox?.focus();
+    }
   }
 </script>
 
+<svelte:window onkeydown={shortcut} />
+
 <div class="tools">
-  <input class="input search" type="search" placeholder="Search projects" aria-label="Search projects" bind:value={query} />
+  <div class="find">
+    <input
+      class="input"
+      type="search"
+      placeholder="Search projects"
+      aria-label="Search projects"
+      autocomplete="off"
+      bind:this={searchBox}
+      value={query}
+      oninput={(e) => refine({ q: e.currentTarget.value || null })}
+    />
+    {#if projects?.length}
+      <p class="count muted num" aria-live="polite">
+        {filtered ? `${shown.length} of ${projects.length}` : projects.length}
+        {projects.length === 1 ? 'project' : 'projects'}
+      </p>
+    {/if}
+  </div>
   {#if tags.length}
     <div class="tags" role="group" aria-label="Filter by tag">
-      {#each tags as t (t)}
-        <button class="chip tag" class:on={activeTags.includes(t)} aria-pressed={activeTags.includes(t)} onclick={() => toggleTag(t)}>
-          {t}
+      {#each tags as [t, n] (t)}
+        <button class="tag" class:on={activeTags.includes(t)} aria-pressed={activeTags.includes(t)} onclick={() => toggleTag(t)}>
+          {t}<span class="n num">{n}</span>
         </button>
       {/each}
     </div>
@@ -72,8 +106,8 @@
   </div>
 {:else if shown.length === 0}
   <div class="state">
-    <p>Nothing matches.</p>
-    <button class="btn" onclick={() => ((query = ''), (activeTags = []))}>Clear filters</button>
+    <p>No project matches this search.</p>
+    <button class="btn" onclick={() => refine({ q: null, tag: null })}>Show all projects</button>
   </div>
 {:else}
   <ul class="grid">
@@ -84,24 +118,17 @@
             {#if p.cover}
               <img src={thumbUrl(p.slug, p.cover, 640)} alt="" loading="lazy" />
             {:else}
-              <svg viewBox="0 0 32 32" width="56" height="56" aria-hidden="true">
-                <path d="M16 4.500 26 10.200v11.600L16 27.500 6 21.800V10.200z" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linejoin="round" />
-                <path d="M6.400 10.500 16 16l9.600-5.500M16 16v11" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linejoin="round" />
-              </svg>
+              <span class="none">No preview yet</span>
             {/if}
-            <span class="badge {p.status}">{p.status}</span>
           </div>
           <div class="body">
             <h2>{p.title || p.slug}</h2>
             {#if p.description}<p class="desc">{p.description}</p>{/if}
-            {#if p.tags.length}
-              <div class="card-tags">
-                {#each p.tags as t (t)}<span class="chip">{t}</span>{/each}
-              </div>
-            {/if}
-            <p class="meta muted">
+            <p class="meta muted num">
+              {#if p.status === 'draft'}<span class="badge draft">Draft</span>{/if}
               <span>{p.model_count} {p.model_count === 1 ? 'model' : 'models'}</span>
-              <span title={dateTime(p.updated)}>updated {ago(p.updated)}</span>
+              <span title={dateTime(p.updated)}>{ago(p.updated)}</span>
+              {#if p.tags.length}<span class="card-tags">{p.tags.join(', ')}</span>{/if}
             </p>
           </div>
         </a>
@@ -114,132 +141,146 @@
   .tools {
     display: grid;
     gap: 0.6rem;
-    margin-bottom: 1rem;
+    margin-bottom: 1.1rem;
   }
-  .search {
+  .find {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+  }
+  .find .input {
     max-width: 420px;
+  }
+  .count {
+    font-size: 0.87rem;
+    white-space: nowrap;
   }
   .tags {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
+    gap: 0.35rem;
   }
+  /* quiet until one is active: the filter that is on is the only thing in colour */
   .tag {
-    min-height: 30px;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.35em;
+    min-height: 32px;
+    padding: 0 0.5rem;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 0.9rem;
     cursor: pointer;
   }
   @media (pointer: coarse) {
     .tag {
       min-height: var(--tap);
-      padding-inline: 0.9em;
+      padding: 0 0.7rem;
     }
+  }
+  .tag .n {
+    font-size: 0.78rem;
+    opacity: 0.7;
   }
   .tag:hover {
     color: var(--text);
+    background: var(--surface-3);
   }
   .tag.on {
     background: var(--primary);
-    border-color: var(--primary);
     color: var(--on-primary);
     font-weight: 600;
   }
+  .tag.on .n {
+    opacity: 0.8;
+  }
+
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-    gap: 1rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 264px), 1fr));
+    gap: 1.5rem 1.1rem;
     margin: 0;
     padding: 0;
     list-style: none;
   }
+  .grid li {
+    display: grid;
+  }
+  /* the meta line sits on the bottom edge, so it lines up across a row whatever the title length */
   .card {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    overflow: hidden;
-    border: 1px solid var(--border);
+    display: grid;
+    grid-template-rows: auto 1fr;
+    gap: 0.6rem;
+    color: inherit;
     border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--text);
-    transition:
-      border-color 0.12s,
-      transform 0.12s;
   }
   .card:hover {
-    border-color: var(--primary);
     text-decoration: none;
-    transform: translateY(-2px);
   }
+  /* every cover is the same 4:3 sheet of paper, whatever the shape of the render on it */
   .cover {
-    position: relative;
     display: grid;
     place-items: center;
     aspect-ratio: 4 / 3;
-    background: var(--stage);
-    color: var(--surface-3);
+    overflow: hidden;
+    border-radius: var(--radius);
+    background: var(--paper);
+    outline: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    outline-offset: -1px;
+    transition: outline-color 0.12s;
+  }
+  .card:hover .cover,
+  .card:focus-visible .cover {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
   }
   .cover img {
-    position: absolute;
-    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: contain;
+    /* white render backgrounds melt into the paper instead of sitting on it as a box */
+    mix-blend-mode: multiply;
   }
-  .cover .badge {
-    position: absolute;
-    top: 0.5rem;
-    left: 0.5rem;
-    backdrop-filter: blur(6px);
-  }
-  .cover .badge.draft {
-    background: color-mix(in srgb, var(--surface-3) 85%, transparent);
-  }
-  .cover .badge.published {
-    background: var(--primary);
-    color: var(--on-primary);
+  .cover .none {
+    color: #63636e;
+    font-size: 0.87rem;
   }
   .body {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 0.45rem;
-    padding: 0.75rem 0.85rem 0.8rem;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    align-content: start;
+    gap: 0.2rem;
+    padding-inline: 0.15rem;
   }
   h2 {
-    font-size: 1.02rem;
+    font-size: 1rem;
+    font-weight: 650;
     line-height: 1.3;
+    overflow-wrap: anywhere;
   }
   .desc {
     display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
     color: var(--muted);
     font-size: 0.9rem;
     line-height: 1.4;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-  }
-  .card-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
   }
   .meta {
     display: flex;
-    justify-content: space-between;
-    gap: 0.5rem;
-    margin-top: auto;
-    padding-top: 0.2rem;
-    font-size: 0.8rem;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.1rem 0.75rem;
+    margin-top: 0.15rem;
+    font-size: 0.82rem;
   }
-  @media (max-width: 560px) {
-    .grid {
-      grid-template-columns: 1fr;
-    }
-    .search {
-      max-width: none;
-    }
-    .cover {
-      aspect-ratio: 16 / 9;
-    }
+  .card-tags {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>
