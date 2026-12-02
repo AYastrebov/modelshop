@@ -110,12 +110,12 @@ You need a Linux machine with Docker and the compose plugin, about 3 GB of disk 
 ```sh
 git clone https://github.com/AYastrebov/modelshop.git
 cd modelshop
-./init.sh                                        # writes .env with a random token, creates ./projects
-docker compose pull && docker compose up -d      # published images from ghcr.io
+./init.sh                         # writes .env with a random token, creates ./projects
+docker compose up -d --build      # the first build takes several minutes
 ```
 
-To build the images from the checkout instead, run `docker compose up -d --build`. The
-first build takes several minutes.
+Prebuilt images are published as well. To use them and skip the build, run
+`docker compose pull && docker compose up -d`.
 
 Open <http://localhost:8090> and sign in with the token that `init.sh` printed. It is also
 in `.env` as `MODELSHOP_TOKEN`. The sample box is built on the first start, so the gallery
@@ -201,7 +201,7 @@ Encrypt:
 
 ```sh
 # .env: MODELSHOP_DOMAIN=models.example.com, with DNS pointing at the server
-docker compose -f compose.yaml -f compose.caddy.yaml up -d
+docker compose -f compose.yaml -f compose.caddy.yaml up -d --build
 ```
 
 Leave `MODELSHOP_PUBLIC_READ=false` there.
@@ -240,7 +240,7 @@ Model scripts sometimes need a Python package the sandbox lacks. Add it to
 `docker compose up -d --build`.
 
 The projects folder is all the state there is. Back it up by copying it. Update the
-service with `git pull && docker compose pull && docker compose up -d`.
+service with `git pull && docker compose up -d --build`.
 
 Images are published to `ghcr.io/ayastrebov/modelshop-app` and
 `ghcr.io/ayastrebov/modelshop-runner` for x86-64 and arm64. `latest` follows the main
