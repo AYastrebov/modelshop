@@ -1,0 +1,83 @@
+export interface Info {
+  name: string;
+  version: string;
+  auth_required: boolean;
+  /** false: viewing needs a signed-in session too */
+  public_read: boolean;
+  authenticated: boolean;
+  slicer: 'bambu' | 'orca' | 'none';
+  /** build volume in mm */
+  bed: [number, number, number];
+}
+
+export type Status = 'draft' | 'published';
+
+export interface ProjectSummary {
+  slug: string;
+  title: string;
+  description: string;
+  tags: string[];
+  status: Status;
+  created: string;
+  updated: string;
+  published_at: string | null;
+  cover: string | null;
+  model_count: number;
+}
+
+export type ModelFormat = 'stl' | '3mf' | 'step';
+
+export interface ModelFile {
+  path: string;
+  format: ModelFormat;
+  size: number;
+}
+
+export interface Model {
+  name: string;
+  note: string | null;
+  files: ModelFile[];
+  view_path: string | null;
+  dims: [number, number, number] | null;
+  volume_cm3: number | null;
+}
+
+export interface FileEntry {
+  path: string;
+  size: number;
+  mtime: string;
+  kind: 'image' | 'model' | 'text' | 'other';
+}
+
+export interface Run {
+  id: string;
+  started: string;
+  duration: number;
+  exit_code: number;
+  label: string;
+}
+
+export interface HistoryEntry {
+  hash: string;
+  date: string;
+  message: string;
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  readme: string | null;
+  printing: string | null;
+  models: Model[];
+  previews: string[];
+  refs: FileEntry[];
+  files: FileEntry[];
+  runs: Run[];
+  history: HistoryEntry[];
+}
+
+export interface ProjectPatch {
+  title?: string;
+  description?: string;
+  tags?: string[];
+  cover?: string | null;
+  status?: Status;
+}

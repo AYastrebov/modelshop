@@ -1,0 +1,40 @@
+[project]
+name = "modelshop-runner"
+version = "0.1.0"
+description = "Sandboxed job runner and the `studio` helper library for modelshop"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # CAD
+    "build123d>=0.13,<0.14",
+    "bd-warehouse>=0.2",
+    "ezdxf",
+    "svgpathtools",
+    "lib3mf",
+    # meshes
+    "trimesh>=4.5",
+    "manifold3d",
+    "shapely",
+    "rtree",
+    "mapbox-earcut",
+    "networkx",
+    "lxml",
+    # numerics, images, rendering
+    "numpy",
+    "scipy",
+    "matplotlib",
+    "pillow",
+    "pyvista>=0.45",
+    # job server
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["studio", "runner_server"]
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx"]

@@ -1,0 +1,23 @@
+# Optional: HTTPS on a public server, with certificates from Let's Encrypt.
+#   docker compose -f compose.yaml -f compose.caddy.yaml up -d --build
+# Needs MODELSHOP_DOMAIN in .env, a DNS record for it pointing at this server,
+# and ports 80 and 443 open. Keep MODELSHOP_BIND=127.0.0.1.
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      MODELSHOP_DOMAIN: ${MODELSHOP_DOMAIN:?set MODELSHOP_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [app]
+
+volumes:
+  caddy-data:
+  caddy-config:

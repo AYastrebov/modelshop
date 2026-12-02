@@ -1,0 +1,62 @@
+# modelshop: web UI + MCP endpoint (app) and the sandbox that runs modelling scripts (runner).
+# Settings come from .env; ./init.sh creates it. See README.md.
+name: modelshop
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    image: modelshop-app:local
+    restart: unless-stopped
+    user: "${MODELSHOP_UID:-1000}:${MODELSHOP_GID:-1000}"
+    environment:
+      MODELSHOP_TOKEN: ${MODELSHOP_TOKEN:?run ./init.sh, or set MODELSHOP_TOKEN in .env}
+      MODELSHOP_PUBLIC_READ: ${MODELSHOP_PUBLIC_READ:-false}
+      MODELSHOP_PUBLIC_URL: ${MODELSHOP_PUBLIC_URL:-}
+      MODELSHOP_SLICER: ${MODELSHOP_SLICER:-bambu}
+      MODELSHOP_BED: ${MODELSHOP_BED:-256x256x256}
+      MODELSHOP_SEED_SAMPLES: ${MODELSHOP_SEED_SAMPLES:-true}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ${MODELSHOP_DATA:-./projects}:/projects
+      # guides are read on every call: edit them without rebuilding the image
+      - ./guides:/guides:ro
+    ports:
+      - "${MODELSHOP_BIND:-127.0.0.1}:${MODELSHOP_PORT:-8090}:8090"
+    networks: [default, sandbox]
+    depends_on:
+      runner:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  runner:
+    build:
+      context: ./runner
+    image: modelshop-runner:local
+    restart: unless-stopped
+    user: "${MODELSHOP_UID:-1000}:${MODELSHOP_GID:-1000}"
+    environment:
+      MODELSHOP_MAX_PARALLEL: ${MODELSHOP_MAX_PARALLEL:-2}
+      MODELSHOP_BED: ${MODELSHOP_BED:-256x256x256}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ${MODELSHOP_DATA:-./projects}:/projects
+    # Runs code written by agents: only the internal network (no internet, no LAN),
+    # no capabilities, read-only image, bounded CPU, memory and processes.
+    networks: [sandbox]
+    read_only: true
+    tmpfs:
+      - /tmp:exec,size=1g
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 512
+    cpus: ${MODELSHOP_RUNNER_CPUS:-2}
+    mem_limit: ${MODELSHOP_RUNNER_MEM:-4g}
+
+networks:
+  sandbox:
+    internal: true
