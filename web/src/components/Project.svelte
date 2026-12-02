@@ -10,7 +10,7 @@
 
   let { slug }: { slug: string } = $props();
 
-  type Tab = 'description' | 'printing' | 'previews' | 'refs' | 'files' | 'activity';
+  type Tab = 'description' | 'spec' | 'printing' | 'prints' | 'previews' | 'refs' | 'files' | 'activity';
 
   let project = $state<ProjectDetail | null>(null);
   let error = $state('');
@@ -66,7 +66,9 @@
     const p = project;
     if (!p) return [];
     const list: { id: Tab; label: string; count?: number }[] = [{ id: 'description', label: 'Description' }];
+    if (p.spec) list.push({ id: 'spec', label: 'Spec' });
     if (p.printing) list.push({ id: 'printing', label: 'Printing' });
+    if (p.prints) list.push({ id: 'prints', label: 'Print log' });
     list.push(
       { id: 'previews', label: 'Previews', count: p.previews.length },
       { id: 'refs', label: 'References', count: p.refs.length },
@@ -246,6 +248,10 @@
           {/if}
         {:else if tab === 'printing' && p.printing}
           <Markdown source={p.printing} {slug} file="PRINTING.md" />
+        {:else if tab === 'spec' && p.spec}
+          <Markdown source={p.spec} {slug} file="SPEC.md" />
+        {:else if tab === 'prints' && p.prints}
+          <Markdown source={p.prints} {slug} file="PRINTS.md" />
         {:else if tab === 'previews'}
           {#if previewImages.length}
             <div class="thumbs">

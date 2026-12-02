@@ -3,7 +3,7 @@
 Run: model.py -> out/body.*, out/lid.*, out/lid_fit_test.stl, previews in out/previews/
 """
 from build123d import Axis, Pos, RectangleRounded, Rot, chamfer, extrude
-from studio import check, export, render, section
+from studio import check, export, fit, render, section
 
 # ---- parameters (mm) ---------------------------------------------------------
 WIDTH = 80.0         # outside, X
@@ -68,3 +68,5 @@ if __name__ == "__main__":
 
     check(body, "body")
     check(lid, "lid")
+    # the lid must drop in from above, sit on the rim, and have FIT of play sideways
+    fit(closed, expect={("body", "lid"): FIT})

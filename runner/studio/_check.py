@@ -21,8 +21,13 @@ def _default_bed() -> tuple[float, float, float]:
         return (256.0, 256.0, 256.0)
 
 
-def _wall_thickness(mesh, samples: int, seed: int = 0) -> dict[str, float] | None:
-    """Sample the local thickness by casting rays inward from random surface points."""
+def _wall_thickness(mesh, samples: int, seed: int = 0) -> dict[str, Any] | None:
+    """Sample the local thickness by casting rays inward from random surface points.
+
+    Only hits on a face that looks back at the start point count (normals roughly
+    opposed), so the reading is a wall, a pin or a web, and not the wedge behind a
+    chamfer or a sharp edge.
+    """
     try:
         points, face_index = mesh.sample(samples, return_index=True, seed=seed)
     except TypeError:
@@ -30,21 +35,49 @@ def _wall_thickness(mesh, samples: int, seed: int = 0) -> dict[str, float] | Non
     normals = mesh.face_normals[face_index]
     origins = points - normals * 1e-3
     try:
-        locations, ray_index, _ = mesh.ray.intersects_location(origins, -normals, multiple_hits=False)
+        locations, ray_index, hit_faces = mesh.ray.intersects_location(
+            origins, -normals, multiple_hits=False)
     except Exception:
         return None
     if len(locations) == 0:
         return None
     distances = np.linalg.norm(locations - origins[ray_index], axis=1)
-    distances = distances[distances > 0.02]
-    if len(distances) == 0:
+    opposed = np.einsum("ij,ij->i", normals[ray_index], mesh.face_normals[hit_faces]) < -0.7
+    keep = opposed & (distances > 0.02)
+    if not keep.any():
         return None
+    distances, where = distances[keep], points[ray_index][keep]
+    thinnest = int(np.argmin(distances))
     return {
         "min": round(float(distances.min()), 2),
+        "min_at": [round(float(c), 1) for c in where[thinnest]],
         "p01": round(float(np.percentile(distances, 1)), 2),
         "p05": round(float(np.percentile(distances, 5)), 2),
         "median": round(float(np.median(distances)), 2),
+        "_thin": (distances, where),
     }
+
+
+def _mark(mesh, points: np.ndarray, name: str) -> None:
+    """Render the part see-through with the thin spots in red, so their place is obvious."""
+    import pyvista as pv
+
+    from ._core import PREVIEWS
+    plotter = pv.Plotter(off_screen=True, window_size=(900, 700))
+    plotter.set_background("white")
+    plotter.add_mesh(pv.wrap(mesh), color="#d9dde3", opacity=0.35)
+    size = max(float(np.linalg.norm(mesh.extents)) / 90.0, 0.3)
+    plotter.add_mesh(pv.PolyData(points), color="#e01b24", point_size=size * 12,
+                     render_points_as_spheres=True)
+    plotter.add_text(f"{name}: thin spots in red", position="upper_left", font_size=11, color="#444444")
+    plotter.add_axes()
+    plotter.camera_position = "iso"
+    PREVIEWS.mkdir(parents=True, exist_ok=True)
+    path = PREVIEWS / f"check_{name.replace('/', '_')}.png"
+    plotter.screenshot(str(path))
+    plotter.close()
+    _event("image", path=str(path), caption=f"{name}: where the walls are under the minimum")
+    print(f"        thin spots marked in {path}")
 
 
 def check(
@@ -54,7 +87,7 @@ def check(
     material: str = "PETG",
     overhang_deg: float = 45.0,
     min_wall: float = 0.8,
-    thickness_samples: int = 1500,
+    thickness_samples: int = 4000,
     quiet: bool = False,
 ) -> dict[str, Any]:
     """Report how printable `obj` is in its current orientation. Returns a dict.
@@ -119,9 +152,16 @@ def check(
             f"{overhang_area:.0f} mm2 of overhang steeper than {overhang_deg:.0f} deg: "
             "needs supports, a chamfer, or a new orientation (bridges count here too)")
     wall = result["wall_thickness"]
-    if wall and wall["p01"] < min_wall:
-        warnings.append(
-            f"thin walls: 1% of samples are under {wall['p01']} mm (minimum wanted {min_wall} mm)")
+    thin_points = None
+    if wall:
+        distances, where = wall.pop("_thin")
+        if wall["min"] < min_wall:
+            thin_points = where[distances < min_wall]
+            x, y, z = wall["min_at"]
+            share = 100.0 * len(thin_points) / len(distances)
+            warnings.append(
+                f"thin feature: {wall['min']} mm near ({x}, {y}, {z}), under the {min_wall} mm minimum "
+                f"({share:.1f}% of samples). It may not print or may snap: section() through it")
     result["warnings"] = warnings
     _event("check", **result)
 
@@ -137,6 +177,11 @@ def check(
                   f"5% {wall['p05']}, median {wall['median']} mm")
         for warning in warnings:
             print(f"        WARNING: {warning}")
+        if thin_points is not None:
+            try:
+                _mark(mesh, thin_points, name)
+            except Exception as exc:          # the picture is a convenience, never a failure
+                print(f"        (could not draw the thin spots: {exc})")
         if not warnings:
             print("        no warnings")
     return result

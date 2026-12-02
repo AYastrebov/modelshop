@@ -66,6 +66,10 @@ export interface HistoryEntry {
 export interface ProjectDetail extends ProjectSummary {
   readme: string | null;
   printing: string | null;
+  /** SPEC.md: what the part must do, and the measurements it is built on */
+  spec: string | null;
+  /** PRINTS.md: results of real prints, newest first */
+  prints: string | null;
   models: Model[];
   previews: string[];
   refs: FileEntry[];

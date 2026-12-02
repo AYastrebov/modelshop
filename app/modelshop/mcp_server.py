@@ -21,7 +21,7 @@ from pydantic import Field
 from . import auth, runner_client
 from .api import store
 from .config import VERSION, settings
-from .store import MANIFEST, StoreError, kind_of, now
+from .store import MANIFEST, OUTCOMES, PRINTS, SPEC, StoreError, kind_of, now
 
 INSTRUCTIONS = """\
 modelshop is a home service for designing 3D-printable parts with code. Projects live on \
@@ -106,7 +106,7 @@ async def guide(
 ) -> str:
     """Read the modelshop instructions. Call guide() first in every session.
 
-    'start' covers the workflow and lists the other topics (project layout, the
+    'start' covers the workflow and lists the other topics (the spec, project layout, the
     studio helper API, build123d practice, the owner's printer, print-design
     rules, measuring from photos, documentation templates, installed packages).
     """
@@ -118,7 +118,12 @@ async def guide(
         return f"{body}\n\n## Installed in the runner\n\n```\n{listing}\n```\n"
     if topic not in topics:
         raise ToolError(f"no guide named {topic!r}. Topics: {', '.join(topics)}")
-    return topics[topic].read_text(encoding="utf-8")
+    text = topics[topic].read_text(encoding="utf-8")
+    if topic == "printer":
+        learned = store.calibration().strip()
+        text += ("\n## Learned from test prints on this printer\n\n"
+                 + (learned or "(nothing recorded yet; `log_print` adds to this list)") + "\n")
+    return text
 
 
 # ---- projects -------------------------------------------------------------
@@ -149,8 +154,8 @@ def create_project(
         store.create(slug, title, description, tags)
     except StoreError as exc:
         raise _wrap(exc)
-    return (f"Created project {slug!r}. Next: write the model script (see guide('layout')), "
-            f"run it, and write README.md. Reference photos go to refs/.")
+    return (f"Created project {slug!r} with an empty {SPEC}. Next: fill in the spec with the user "
+            f"(guide('spec')) before writing any geometry. Reference photos go to refs/.")
 
 
 @mcp.tool(structured_output=False)
@@ -185,6 +190,21 @@ def get_project(
         out.append(f"- {r['id']}  exit {r['exit_code']}  {r['duration']} s  {r['label']}")
     if not detail["runs"]:
         out.append("(none)")
+    spec = (detail.get("spec") or "").strip()
+    out += ["", f"## {SPEC}"]
+    if not spec:
+        out.append(f"MISSING. Write it with the user before modelling: guide('spec').")
+    else:
+        unconfirmed = [line for line in spec.splitlines()
+                       if line.startswith("|") and line.rstrip().rstrip("|").strip().lower().endswith(("no", "pending"))]
+        out.append(f"{len(spec.splitlines())} lines; read it with read_file."
+                   + (f" {len(unconfirmed)} measurements are not confirmed by the user yet." if unconfirmed else ""))
+    prints = (detail.get("prints") or "")
+    entries = ["## " + e.strip() for e in prints.split("\n## ")[1:]]
+    out += ["", f"## {PRINTS} (print results, newest first)"]
+    out += entries[:3] if entries else ["(no prints recorded; use log_print when the user reports one)"]
+    if len(entries) > 3:
+        out.append(f"... {len(entries) - 3} older entries in {PRINTS}")
     ticket = auth.make_ticket(project)
     out += ["", "## Moving binary files",
             "Upload a local file (photo, reference STL/STEP) from a shell, valid for 12 hours:",
@@ -312,6 +332,30 @@ async def run(
     if len(seen) > shown:
         content.append(f"[{len(seen) - shown} more images were produced; view them with read_file]")
     return content
+
+
+@mcp.tool(structured_output=False)
+def log_print(
+    project: Annotated[str, Field(description="Project slug")],
+    model: Annotated[str, Field(description="Which exported model was printed, e.g. 'lid_fit_test'")],
+    outcome: Annotated[str, Field(description="ok, too_tight, too_loose, broke, print_failed or other")],
+    notes: Annotated[str, Field(description="What the user observed, in their words, with numbers where they gave any")],
+    parameters: Annotated[str, Field(description="The parameter values that printed this, e.g. 'FIT=0.20, WALL=1.6, PETG'")] = "",
+    lesson: Annotated[str, Field(description="A finding that holds for this printer and material beyond this project, e.g. 'PETG press fit needs 0.25 mm per side'. Leave empty if there is none.")] = "",
+) -> str:
+    """Record the result of a real print. Call it whenever the user reports how a print went, before changing the model.
+
+    The entry goes to the project's PRINTS.md, which every later session sees in
+    get_project. A `lesson` is also added to the printer notes that
+    guide('printer') returns, so other projects start from it.
+    """
+    if outcome not in OUTCOMES:
+        raise ToolError(f"outcome must be one of: {', '.join(sorted(OUTCOMES))}")
+    try:
+        entry = store.log_print(project, model, outcome, notes, parameters, lesson)
+    except StoreError as exc:
+        raise _wrap(exc)
+    return f"Recorded in {PRINTS}:\n\n{entry}" + ("\nThe lesson was added to the printer notes." if lesson.strip() else "")
 
 
 @mcp.tool(structured_output=False)

@@ -16,7 +16,7 @@ SLUG = os.environ.get("MODELSHOP_E2E_SLUG", "e2e-test-box")
 
 MODEL = '''"""Test box."""
 from build123d import *
-from studio import export, render, section, check
+from studio import export, render, section, check, fit
 
 W, D, H, WALL = 40.0, 30.0, 20.0, 2.0
 
@@ -31,6 +31,7 @@ if __name__ == "__main__":
     render(box, "box", cut="Y")
     section(box, "box_section", axis="Y")
     check(box, "box")
+    fit({"box": box, "plug": Pos(0, 0, WALL) * Box(W - 2 * WALL - 0.4, D - 2 * WALL - 0.4, 5, align=(Align.CENTER, Align.CENTER, Align.MIN))}, expect={("box", "plug"): 0.2})
 '''
 
 
@@ -72,6 +73,10 @@ async def main():
                 show(await call("publish", {"project": SLUG, "message": "first"}))
                 show(await call("write_file", {"project": SLUG, "path": "README.md", "content": "# E2E test box\n\nA box.\n"}))
                 show(await call("publish", {"project": SLUG, "message": "first version"}))
+                show(await call("log_print", {"project": SLUG, "model": "box", "outcome": "too_tight",
+                                              "notes": "Lid would not go on.", "parameters": "FIT=0.1",
+                                              "lesson": "e2e: 0.1 mm per side is too tight"}))
+                show(await call("guide", {"topic": "printer"}))
                 show(await call("get_project", {"project": SLUG}))
                 show(await call("list_projects", {}))
 

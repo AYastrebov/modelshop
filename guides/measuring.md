@@ -12,6 +12,10 @@ dimensions. The reliable sources, best first:
 
 - List `refs/` with `get_project`, then view each photo with `read_file`. Photos arrive
   downscaled; ask for a closer shot when a display or marking is unreadable.
+- **Read back every number you take from a photo.** Caliper displays are easy to misread
+  (a 6 for an 8, a missed decimal, the wrong jaw position). Send the user one list: the
+  photo, what is being measured as you understand it, and the value you read. A reading
+  counts once the user has confirmed it; until then it is `pending` in SPEC.md.
 - Write down what each photo establishes before modelling, and ask for what is missing in
   one message: a numbered list of the readings you need, each with where to put the caliper
   jaws. People measure the wrong thing when the request is vague ("width" of a curved rail:
@@ -26,7 +30,8 @@ upload local files with the `curl` command printed by `get_project`.
 
 ## Recording the numbers
 
-Every measured value goes into the script's parameter block with its source:
+Every measured value goes into the SPEC.md table first, then into the script's parameter
+block under the same name, with its source:
 
 ```python
 RAIL_W = 65.2        # outer width at the end, caliper, refs/rail_width.jpg

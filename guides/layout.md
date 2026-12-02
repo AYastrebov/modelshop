@@ -3,6 +3,8 @@
 ```
 <slug>/
   project.yaml     title, description, tags, status, cover (shown in the web UI)
+  SPEC.md          requirements and measurements, agreed with the user before modelling
+  PRINTS.md        results of real prints, written by the log_print tool
   README.md        what the part is, variants, assembly; rendered on the project page
   PRINTING.md      print settings and orientation, when they matter
   model.py         the model script; split into several scripts when parts are unrelated
@@ -35,7 +37,7 @@ the description is one or two sentences saying what the thing is and what it fit
 ```python
 """Cable clip for a 20 mm tube. Run: model.py -> out/clip.stl, out/clip.step"""
 from build123d import *
-from studio import export, render, section, check
+from studio import export, render, section, check, fit
 
 # ---- parameters (mm) ----
 TUBE_D = 20.0        # measured with calipers, refs/tube.jpg
@@ -56,12 +58,15 @@ if __name__ == "__main__":
     render(clip, "clip")
     section(clip, "clip_section", axis="Z", offset=WIDTH / 2)
     check(clip, "clip")
+    fit({"tube": make_tube(), "clip": clip}, expect={("tube", "clip"): FIT})
 ```
 
 Conventions that keep projects readable across sessions and agents:
 
-- **Parameters first**, in one block, each with its unit, meaning and source. Derived values
-  are computed below the block, never typed in as numbers.
+- **Parameters first**, in one block, each with its unit, meaning and source, under the
+  names used in SPEC.md. Derived values are computed below the block, never typed in as numbers.
+- **Model the mating object too** (`make_tube()` above): a plain solid at its measured size.
+  It is what `fit()` checks the part against, and it belongs in the assembly render.
 - **One function per part**, returning the part in the orientation it prints in, sitting on Z=0.
   Build assemblies for renders by placing copies (`Pos(...) * part`), leaving the part itself
   in print orientation.

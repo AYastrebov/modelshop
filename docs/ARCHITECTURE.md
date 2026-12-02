@@ -58,6 +58,8 @@ projects; that is accepted for a single-owner service.
 ```
 <slug>/
   project.yaml     title, description, tags, status, created, published_at, cover, refs_dirs
+  SPEC.md          requirements and measurements agreed before modelling; own tab in the UI
+  PRINTS.md        print results, appended by the log_print tool; own tab in the UI
   README.md        rendered on the project page
   PRINTING.md      optional, rendered as its own tab
   *.py             model scripts (parameters at the top, one function per part)
@@ -81,20 +83,29 @@ the manifest, else the newest image in `out/` that is not a section drawing.
 | `list_projects`, `create_project`, `get_project` | Project list, creation, and a full view: manifest, file tree, models, runs, and `curl` commands with signed links for moving binary files. |
 | `read_file`, `write_file`, `edit_file` | Text files; `read_file` returns images (photos, renders) as pictures, downscaled to 1568 px. |
 | `run(project, script \| code, args, timeout)` | Executes in the sandbox; returns exit code, output (clipped to 14k characters) and up to 8 images produced by `studio`. |
+| `log_print(project, model, outcome, notes, parameters, lesson)` | Appends a print result to `PRINTS.md`. A `lesson` also goes to `<projects>/.modelshop/calibration.md`, which `guide('printer')` returns to every project. |
 | `publish(project, message, cover)` | Requires models and a README; measures the models, renders a cover if there is none, marks the project published, commits. |
 
 The server `instructions` tell the agent to call `guide()` first.
 
 ## The `studio` library (`runner/studio/`)
 
-Imported by model scripts: `export`, `export_3mf`, `render`, `section`, `check`, `attach`,
-`to_mesh`, `load_mesh`. It accepts build123d shapes, trimesh meshes and mesh file paths.
+Imported by model scripts: `export`, `export_3mf`, `render`, `section`, `check`, `fit`,
+`attach`, `to_mesh`, `load_mesh`. It accepts build123d shapes, trimesh meshes and mesh file paths.
 
-- `export` writes STL, STEP or 3MF and updates `out/models.json`.
+- `export` writes STL, STEP or 3MF and updates `out/models.json`. It compares each model
+  with its previous export (size, volume, bodies) and warns about parts that fell into
+  several solids or that the kernel reports invalid. The kernel returns a result for most
+  failed booleans instead of raising, so this comparison is the main guard against edits
+  that did nothing.
 - `render` (pyvista, off-screen through Mesa) makes a grid of views with an optional cut
   plane; `section` (matplotlib) draws a to-scale cross-section on a millimetre grid.
 - `check` reports watertightness, bodies, fit in the build volume (`MODELSHOP_BED`), bed
-  contact, overhang area and sampled wall thickness, with warnings.
+  contact, overhang area and wall thickness sampled between opposing faces. Thin spots get
+  coordinates and a marked picture.
+- `fit` takes parts in their assembled positions, intersects their meshes with manifold3d
+  to find collisions, and bisects a translation along each axis to measure play. Stated
+  expectations turn it into a test.
 - Images are reported through `$STUDIO_RUN_DIR/events.jsonl`; that is how `run` knows what
   to send back to the agent.
 - `python -m studio.index [--cover]` measures models that were written without `export`;
@@ -127,6 +138,15 @@ itself. It is hidden on phones.
 When the projects folder is empty, the app copies `samples/` into it once (marker file
 `.seeded`), runs each sample's `model.py` in the runner, and commits it. Deleting the
 sample later does not bring it back.
+
+## Why the process is shaped this way
+
+The guides make the agent write a spec with the user first, confirm numbers read from
+photos, print a test piece for every fit, and log the outcome. That order comes from
+real failures: parts that would not screw in because a caliper photo was misread, a clip
+modelled before anyone said how it holds, a test piece that snapped because it was thin.
+None of those were code errors, so the tooling checks geometry and the guides check the
+inputs.
 
 ## Known gaps
 

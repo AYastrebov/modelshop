@@ -19,6 +19,28 @@ MODEL_EXT = {".stl": "stl", ".3mf": "3mf", ".step": "step", ".stp": "step"}
 TEXT_EXT = {".py", ".md", ".txt", ".yaml", ".yml", ".json", ".toml", ".csv", ".svg", ".scad", ".cfg", ".ini"}
 GITIGNORE = "out/\n.studio/\n__pycache__/\n.venv/\n.DS_Store\n"
 MAX_TEXT = 2_000_000
+SPEC = "SPEC.md"
+PRINTS = "PRINTS.md"
+SPEC_TEMPLATE = """# Spec: {title}
+
+<!-- Fill this in with the user BEFORE modelling. guide('spec') explains each section. -->
+
+## Purpose
+
+## How it mounts and what loads it
+
+## Measurements
+
+| Name | Value (mm) | Source | Confirmed by the user |
+|---|---|---|---|
+
+## Assumptions
+
+## Open questions
+
+## Done when
+"""
+OUTCOMES = {"ok", "too_tight", "too_loose", "broke", "print_failed", "other"}
 
 
 class StoreError(Exception):
@@ -239,6 +261,8 @@ class Store:
             **self.summary(slug, files),
             "readme": text("README.md"),
             "printing": text("PRINTING.md"),
+            "spec": text(SPEC),
+            "prints": text(PRINTS),
             "models": self._models(slug, files),
             "previews": self._previews(files),
             "refs": [f for f in files if any(f["path"].startswith(d + "/") for d in ref_dirs)],
@@ -279,7 +303,45 @@ class Store:
             "created": now(),
         })
         (project / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
+        (project / SPEC).write_text(SPEC_TEMPLATE.format(title=title.strip() or slug), encoding="utf-8")
         self._git(slug, "init", "-q", "-b", "main")
+
+    # ---- print log and calibration ----------------------------------------
+
+    @property
+    def calibration_path(self) -> Path:
+        """What test prints have taught about this printer; shared by all projects."""
+        return self.root / ".modelshop" / "calibration.md"
+
+    def calibration(self) -> str:
+        path = self.calibration_path
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+    def log_print(self, slug: str, model: str, outcome: str, notes: str,
+                  parameters: str = "", lesson: str = "") -> str:
+        """Append a print result to the project's PRINTS.md, and a lesson to the calibration file."""
+        if outcome not in OUTCOMES:
+            raise StoreError(f"outcome must be one of {sorted(OUTCOMES)}")
+        project = self.project_dir(slug)
+        path = project / PRINTS
+        title = self.read_manifest(slug).get("title") or slug
+        text = path.read_text(encoding="utf-8") if path.is_file() else (
+            f"# Print log: {title}\n\nNewest first. Every test print and its result, so the next "
+            "session starts from what was learned.\n")
+        head, sep, rest = text.partition("\n## ")
+        entry = [f"## {now()[:10]} - {model} - {outcome.replace('_', ' ')}", "", notes.strip()]
+        if parameters.strip():
+            entry += ["", f"Parameters: {parameters.strip()}"]
+        if lesson.strip():
+            entry += ["", f"Lesson: {lesson.strip()}"]
+        body = "\n".join(entry) + "\n"
+        path.write_text(head.rstrip() + "\n\n" + body + (("\n## " + rest) if sep else ""), encoding="utf-8")
+        if lesson.strip():
+            cal = self.calibration_path
+            cal.parent.mkdir(parents=True, exist_ok=True)
+            with open(cal, "a", encoding="utf-8") as fh:
+                fh.write(f"- {now()[:10]} ({slug}, {model}): {lesson.strip()}\n")
+        return body
 
     def read_text(self, slug: str, rel: str) -> str:
         path = self.resolve(slug, rel)

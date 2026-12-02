@@ -22,7 +22,47 @@ def _metrics(mesh: trimesh.Trimesh) -> dict[str, Any]:
         "volume_cm3": round(float(abs(mesh.volume)) / 1000.0, 2) if watertight else None,
         "triangles": int(len(mesh.faces)),
         "watertight": watertight,
+        "bodies": int(mesh.body_count) if watertight else None,
     }
+
+
+def _previous(name: str) -> dict[str, Any]:
+    try:
+        return json.loads(INDEX.read_text(encoding="utf-8")).get(name, {})
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _changes(before: dict[str, Any], after: dict[str, Any]) -> str:
+    """One line saying what an edit did to the model, compared with the last export."""
+    if not before.get("dims"):
+        return "new model"
+    parts = []
+    if before["dims"] != after["dims"]:
+        parts.append("size " + " x ".join(f"{d:g}" for d in before["dims"]) + " -> "
+                     + " x ".join(f"{d:g}" for d in after["dims"]))
+    old, new = before.get("volume_cm3"), after.get("volume_cm3")
+    if old and new and old != new:
+        parts.append(f"volume {old} -> {new} cm3 ({100 * (new - old) / old:+.1f}%)")
+    if before.get("bodies") and after.get("bodies") and before["bodies"] != after["bodies"]:
+        parts.append(f"bodies {before['bodies']} -> {after['bodies']}")
+    return "changed: " + "; ".join(parts) if parts else "unchanged since the last export"
+
+
+def _cad_problems(obj: Any) -> list[str]:
+    """Signs that a boolean or fillet quietly went wrong (the kernel does not raise for these)."""
+    problems = []
+    try:
+        solids = len(obj.solids())
+        if solids == 0:
+            raise ValueError("the shape has no solids: an operation removed everything or never made a body")
+        if solids > 1:
+            problems.append(f"{solids} separate solids in one part: a union did not join, or a cut split it")
+        if not obj.is_valid:
+            problems.append("the CAD kernel reports invalid geometry: look for self-touching or tiny features")
+    except AttributeError:
+        pass
+    return problems
 
 
 def _update_index(name: str, entry: dict[str, Any]) -> None:
@@ -71,6 +111,8 @@ def export(
     if "step" in wanted and not cad:
         raise ValueError("STEP needs a build123d shape; meshes can only be written as stl/3mf")
 
+    problems = _cad_problems(obj) if cad else []
+    before = _previous(name)
     target = OUT / name
     target.parent.mkdir(parents=True, exist_ok=True)
     mesh = to_mesh(obj, tolerance, angular_tolerance)
@@ -89,12 +131,17 @@ def export(
     if note is not None:
         entry["note"] = note
     _update_index(name, entry)
-    _event("export", name=name, files=[str(p) for p in written], **metrics)
+    _event("export", name=name, files=[str(p) for p in written], problems=problems, **metrics)
 
     x, y, z = metrics["dims"]
     volume = f"{metrics['volume_cm3']} cm3" if metrics["volume_cm3"] is not None else "NOT WATERTIGHT"
     print(f"[export] {name}: {x} x {y} x {z} mm, {volume}, {metrics['triangles']} tris -> "
           + ", ".join(p.name for p in written))
+    print(f"         {_changes(before, metrics)}")
+    if not metrics["watertight"]:
+        problems.append("the mesh is not watertight")
+    for problem in problems:
+        print(f"         WARNING: {problem}")
     return written
 
 

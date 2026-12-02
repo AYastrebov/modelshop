@@ -5,7 +5,7 @@
 parts are accepted, pass one, a list, or `{name: part}`.
 
 ```python
-from studio import export, export_3mf, render, section, check, attach, to_mesh, load_mesh
+from studio import export, export_3mf, render, section, check, fit, attach, to_mesh, load_mesh
 ```
 
 Every image these functions write is attached to the result of the `run` call, so you see it
@@ -19,6 +19,13 @@ feeds the model list in the web UI. build123d shapes default to STL + STEP; mesh
 `formats=("stl", "step", "3mf")` chooses. `note` is the one line the user reads next to the
 download button: quantity, material, orientation, supports. `name` may contain `/` for a
 subfolder. Lower `tolerance` (0.005) for small curved parts that look faceted.
+
+Each export prints two lines. The second compares with the previous export of the same
+name: `new model`, `unchanged since the last export`, or `changed: volume 17.5 -> 18.2 cm3
+(+4.0%)`. Read it after every edit: `unchanged` means the edit had no effect, and a
+volume that moved the wrong way means a cut or union did something else than intended.
+`WARNING` lines flag a part that fell into several solids or that the kernel calls
+invalid. A shape with no solid at all raises.
 
 ## export_3mf(parts, name, note=None)
 
@@ -44,12 +51,40 @@ with a millimetre grid, written to `out/previews/<name>.png`. This is the tool f
 wall thickness, clearances between mating parts, and thread or snap profiles: render the
 mating parts together in their assembled positions and look at the gap.
 
-## check(obj, name="part", bed=(256, 256, 256), material="PETG", overhang_deg=45, min_wall=0.8)
+## fit(parts, expect=None, tolerance=0.06, limit=2.0)
+
+The check for parts that go together. `parts` is `{name: shape}` with every part placed
+where it sits in the assembly, including a plain model of the real object the print mates
+with. For each pair that comes close it reports:
+
+- **Collision**: the volume the two parts share. Two solids occupying the same space will
+  not assemble, however good the render looks.
+- **Play**: how far the second part can move along +X, -X, +Y, -Y, +Z and -Z before it
+  collides, measured to 0.02 mm and capped at `limit` (shown as `free`).
+
+```
+[fit] body <-> lid: no collision; play of lid (mm): +X 0.19  -X 0.19  +Y 0.19  -Y 0.19  +Z free  -Z 0.0
+```
+
+Read it as the user will feel it: the lid drops in from above (+Z free), sits on the rim
+(-Z 0) and has 0.19 mm of clearance sideways. A part that should be captive but shows
+`free` in a direction will fall out that way.
+
+`expect` states the intended play and makes the run report a `PROBLEM` when the model
+disagrees: `expect={("body", "lid"): 0.2}` checks every sideways direction (X and Y) that
+is not free; `{("body", "lid"): {"+X": 0.2, "-Z": 0}}` names directions. Take the numbers
+from SPEC.md. Play is measured along the axes only, so rotate a twist-lock or a thread
+into its end positions and check each.
+
+## check(obj, name="part", bed=None, material="PETG", overhang_deg=45, min_wall=0.8)
 
 Prints a printability report for the part in its current orientation and returns it as a
 dict: size, volume and solid mass, watertightness, separate bodies, bed contact area,
-overhang area, sampled wall thickness, and `warnings`. Wall thickness is a random sample of
-1500 points: use it to find out that something is thin, then `section()` to see where.
+overhang area, sampled wall thickness, and `warnings`. `bed` defaults to the owner's build
+volume. Wall thickness is sampled at 4000 surface points between faces that look at each
+other, so it finds thin walls, webs and pins. A reading under `min_wall` is reported with
+its coordinates and marked in red in `out/previews/check_<name>.png`, which comes back with
+the run. Sampling can miss a very small feature: a clean report is not proof.
 The mass assumes a solid part; real prints with infill weigh less.
 
 ## attach(image, caption=None, name=None)

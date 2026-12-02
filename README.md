@@ -56,12 +56,21 @@ below, so it can see whether the lid actually fits before telling you the part i
 |---|---|
 | ![Cutaway render of the box with its lid](docs/sample-render.png) | ![Cross-section showing the lid lip inside the box wall](docs/sample-section.png) |
 
-`check()` adds a print report: size against your build volume, bed contact, overhangs,
-sampled wall thickness.
+Two more checks run in the same script. `check()` reports on printability: size against
+your build volume, bed contact, overhangs, and walls or pins that are too thin, marked in a
+picture. `fit()` takes the parts in their assembled positions and reports collisions and
+the play between them along each axis:
+
+```
+[fit] body <-> lid: no collision; play of lid (mm): +X 0.19  -X 0.19  +Y 0.19  -Y 0.19  +Z free  -Z 0.0
+```
+
+Every export also says what changed since the previous run, which catches the edit that
+quietly did nothing.
 
 ## Features
 
-- An MCP endpoint with nine tools. The agent edits files and calls a single `run` tool; CAD
+- An MCP endpoint with ten tools. The agent edits files and calls a single `run` tool; CAD
   work is a Python API it reads about in the built-in guides. This is the
   [code mode](https://blog.cloudflare.com/code-mode/) approach, and it keeps the tool list
   short enough to stay out of the agent's way.
@@ -70,6 +79,10 @@ sampled wall thickness.
 - Guides the agent reads before it starts: the workflow, project layout, build123d
   practice, design rules for FDM printing, how to turn photos and caliper readings into
   parameters. They are markdown files you can edit.
+- A process that keeps the agent honest. Each project starts with a short spec that you
+  confirm: how the part mounts, and every measurement with its source. Results of test
+  prints are logged, and clearances that worked on your printer are offered to the next
+  project.
 - A web UI with a gallery, a 3D viewer for STL and 3MF, rendered README and print notes,
   reference photos you can upload from a phone camera, and an "Open in Bambu Studio" or
   "Open in OrcaSlicer" button.
@@ -139,6 +152,7 @@ part, when to ask you for a measurement.
 | `list_projects`, `create_project`, `get_project` | Find, create and inspect projects |
 | `read_file`, `write_file`, `edit_file` | Work on scripts and docs; photos and renders come back as images |
 | `run` | Execute a script or inline Python in the sandbox and return output plus images |
+| `log_print` | Record how a real print turned out, so later sessions and other projects learn from it |
 | `publish` | Commit the current state and mark it finished in the web UI |
 
 ## Configuration
