@@ -29,4 +29,5 @@ None.
 ## Done when
 
 - The lid goes on by hand and does not fall off when the box is turned over and shaken lightly.
-- `fit()` reports no collision and 0.2 mm of play in X and Y between body and lid.
+- The claims in `model.py` pass: no collision, the lid rests on the rim, 0.2 mm of play in
+  X and Y, and the lid lifts off without catching.

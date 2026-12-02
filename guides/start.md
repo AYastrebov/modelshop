@@ -26,10 +26,13 @@ test piece. The loop below is built around those three.
 4. **Run it** with `run(project, script='model.py')` until it exits 0 and every `[export]`
    line reports what you intended. The line under each export says what changed since the
    last run: "unchanged" after an edit means the edit did nothing.
-5. **Verify.** Look at the renders the run returns, then, per `guide('studio-api')`:
-   `check()` every part, `fit()` every pair of parts that touch, with the clearance from the
-   spec in `expect`, and `section()` through every fit and thin wall. Done when `fit()` and
-   `check()` report no problems, or each remaining warning is explained in PRINTING.md.
+5. **Verify with claims, then look.** Per `guide('studio-api')`: `check()` every exported
+   part, and state what must be true of the assembly as claims: nothing collides, the
+   clearance from the spec, what touches, what must stay clear, how a moving part travels.
+   Read the `[summary]` at the end of the run first; open renders and sections once it is
+   clean. Done when the summary shows 0 FAIL and 0 open warnings, each "Done when" line of
+   the spec has a claim that tests it, and you have seen a section of every fit.
+   A summary with no claims proves nothing: `NOTHING WAS CHECKED` means exactly that.
 6. **Show the user and iterate.** Change parameters with `edit_file` and rerun. Keep the
    spec current when a requirement changes.
 7. **Test piece first.** For any fit against a real object, export the smallest piece that
@@ -38,7 +41,18 @@ test piece. The loop below is built around those three.
 8. **Document.** Write `README.md`, and `PRINTING.md` when the print needs specific
    settings. See `guide('docs')`.
 9. **Publish** with `publish(project, message)` and give the user the page link it returns.
+   It refuses while a claim fails, a warning is open, a part was exported unchecked, a
+   script changed since the last run, or a measurement in the spec is still pending.
    Publish again after every accepted change; each publish is a commit in the project history.
+
+## When it keeps failing
+
+After four failed runs in a row of the same script, `run` tells you to stop. Do that:
+repeating one approach with small variations rarely gets through, and the user can often
+unblock it in one sentence. Report what fails, quoting the failing line; what you tried;
+and two or three ways forward (another construction, a relaxed requirement, a measurement
+to recheck). The same applies when a claim cannot be met without changing the spec: the
+spec belongs to the user, so ask before you loosen it.
 
 ## Topics
 

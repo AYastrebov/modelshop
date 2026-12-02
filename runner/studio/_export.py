@@ -9,6 +9,7 @@ from typing import Any, Iterable
 import trimesh
 
 from ._core import OUT, _event, _unwrap, is_cad, to_mesh
+from ._report import record_export
 
 INDEX = OUT / "models.json"
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -142,6 +143,7 @@ def export(
         problems.append("the mesh is not watertight")
     for problem in problems:
         print(f"         WARNING: {problem}")
+    record_export(name, problems)
     return written
 
 
@@ -182,4 +184,5 @@ def export_3mf(
     _event("export", name=name, files=[str(path)], **metrics)
     x, y, z = metrics["dims"]
     print(f"[export] {name}: {len(parts)} parts, {x} x {y} x {z} mm -> {path.name}")
+    record_export(name, [] if metrics["watertight"] else ["a part of the 3MF is not watertight"])
     return path

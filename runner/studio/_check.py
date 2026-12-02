@@ -6,7 +6,10 @@ from typing import Any
 import numpy as np
 
 from ._core import _event, to_mesh
+from ._report import record_check
 
+CODES = {"not_watertight", "bodies", "bed_fit", "off_bed", "small_contact", "tall_narrow", "overhang", "thin"}
+LOWER_IS_WORSE = {"thin", "small_contact"}
 DENSITY = {"PLA": 1.24, "PETG": 1.27, "ABS": 1.05, "ASA": 1.07, "TPU": 1.21, "PA": 1.14, "PC": 1.20}
 
 
@@ -88,6 +91,7 @@ def check(
     overhang_deg: float = 45.0,
     min_wall: float = 0.8,
     thickness_samples: int = 4000,
+    accept: dict[str, Any] | None = None,
     quiet: bool = False,
 ) -> dict[str, Any]:
     """Report how printable `obj` is in its current orientation. Returns a dict.
@@ -134,23 +138,24 @@ def check(
         "fits_bed": bool(np.all(np.sort(dims[:2]) <= np.sort(bed[:2])) and dims[2] <= bed[2]),
     }
 
-    warnings: list[str] = []
+    found: list[tuple[str, str, float]] = []      # (code, message, measured value for a limit)
     if not watertight:
-        warnings.append("mesh is not watertight: slicers may fill or drop regions")
+        found.append(("not_watertight", "mesh is not watertight: slicers may fill or drop regions", 0))
     if bodies > 1:
-        warnings.append(f"{bodies} separate bodies: intended, or parts that should be fused?")
+        found.append(("bodies", f"{bodies} separate bodies: intended, or parts that should be fused?", bodies))
     if not result["fits_bed"]:
-        warnings.append(f"does not fit the {bed[0]:.0f} x {bed[1]:.0f} x {bed[2]:.0f} mm build volume")
+        found.append(("bed_fit", f"does not fit the {bed[0]:.0f} x {bed[1]:.0f} x {bed[2]:.0f} mm build volume", 0))
     if abs(lo[2]) > 0.01:
-        warnings.append(f"lowest point is at Z={lo[2]:.2f}, not on the bed (Z=0)")
+        found.append(("off_bed", f"lowest point is at Z={lo[2]:.2f}, not on the bed (Z=0)", abs(float(lo[2]))))
     if contact < 0.02 * dims[0] * dims[1] or contact < 20:
-        warnings.append(f"small bed contact ({contact:.0f} mm2): consider a brim or another orientation")
+        found.append(("small_contact",
+                      f"small bed contact ({contact:.0f} mm2): consider a brim or another orientation", contact))
     if dims[2] > 4 * max(min(dims[0], dims[1]), 1e-6) and contact < 600:
-        warnings.append("tall and narrow: add a brim, or print lying down if strength allows")
+        found.append(("tall_narrow", "tall and narrow: add a brim, or print lying down if strength allows", 0))
     if overhang_area > 25:
-        warnings.append(
-            f"{overhang_area:.0f} mm2 of overhang steeper than {overhang_deg:.0f} deg: "
-            "needs supports, a chamfer, or a new orientation (bridges count here too)")
+        found.append(("overhang",
+                      f"{overhang_area:.0f} mm2 of overhang steeper than {overhang_deg:.0f} deg: "
+                      "needs supports, a chamfer, or a new orientation (bridges count here too)", overhang_area))
     wall = result["wall_thickness"]
     thin_points = None
     if wall:
@@ -159,10 +164,35 @@ def check(
             thin_points = where[distances < min_wall]
             x, y, z = wall["min_at"]
             share = 100.0 * len(thin_points) / len(distances)
-            warnings.append(
-                f"thin feature: {wall['min']} mm near ({x}, {y}, {z}), under the {min_wall} mm minimum "
-                f"({share:.1f}% of samples). It may not print or may snap: section() through it")
-    result["warnings"] = warnings
+            found.append(("thin",
+                          f"thin feature: {wall['min']} mm near ({x}, {y}, {z}), under the {min_wall} mm minimum "
+                          f"({share:.1f}% of samples). It may not print or may snap: section() through it",
+                          wall["min"]))
+
+    # A warning can be accepted with a reason, and a limit it must stay within.
+    accept = dict(accept or {})
+    unknown = set(accept) - CODES
+    if unknown:
+        raise ValueError(f"accept has unknown warning codes {sorted(unknown)}; codes are {sorted(CODES)}")
+    recorded, warnings = [], []
+    for code, message, measured in found:
+        entry: dict[str, Any] = {"code": code, "message": message}
+        if code in accept:
+            reason, limit = accept[code] if isinstance(accept[code], (tuple, list)) else (accept[code], None)
+            if not str(reason).strip():
+                raise ValueError(f"accept['{code}'] needs a reason")
+            worse = limit is not None and (measured < limit if code in LOWER_IS_WORSE else measured > limit)
+            if worse:
+                message += f" [beyond the accepted limit of {limit}]"
+                entry["message"] = message
+            else:
+                entry["accepted"] = str(reason)
+        recorded.append(entry)
+        warnings.append(message if "accepted" not in entry else f"accepted ({entry['accepted']}): {message}")
+    stale = sorted(set(accept) - {code for code, _, _ in found})
+    result["warnings"] = [e["message"] for e in recorded if "accepted" not in e]
+    result["accepted"] = [e["code"] for e in recorded if "accepted" in e]
+    record_check(name, recorded, stale)
     _event("check", **result)
 
     if not quiet:
@@ -175,13 +205,16 @@ def check(
         if wall:
             print(f"        wall thickness (sampled): min {wall['min']}, 1% {wall['p01']}, "
                   f"5% {wall['p05']}, median {wall['median']} mm")
-        for warning in warnings:
-            print(f"        WARNING: {warning}")
+        for entry in recorded:
+            label = f"accepted ({entry['accepted']})" if "accepted" in entry else "WARNING"
+            print(f"        {label} [{entry['code']}]: {entry['message']}")
+        for code in stale:
+            print(f"        accept['{code}'] is no longer needed: remove it")
         if thin_points is not None:
             try:
                 _mark(mesh, thin_points, name)
             except Exception as exc:          # the picture is a convenience, never a failure
                 print(f"        (could not draw the thin spots: {exc})")
-        if not warnings:
+        if not recorded:
             print("        no warnings")
     return result

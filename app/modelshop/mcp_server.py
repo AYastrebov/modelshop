@@ -8,6 +8,7 @@ one MCP tool per operation.
 from __future__ import annotations
 
 import io
+import re
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -33,6 +34,27 @@ Call `guide()` at the start of every session before doing anything else: it expl
 project layout, the workflow, the `studio` helper API and the print-design rules. \
 Nothing needs to be installed on the machine you run on.
 """
+
+# Error text from build123d and the OCC kernel rarely says what to do next.
+HINTS = [
+    (r"Failed creating a (fillet|chamfer)|BRep_API: command not done|StdFail_NotDone",
+     "The fillet/chamfer is too large for a neighbouring face, or the selection holds an edge you did not "
+     "mean. Print len(edges), try `part.solid().max_fillet(edges)`, and fillet before cutting small features."),
+    (r"No depth provided", "In algebra mode Hole/CounterBoreHole need an explicit depth=."),
+    (r"Face can only be created with closed wires", "Close the outline: Polyline(..., close=True), or add the missing edge."),
+    (r"cannot import name '\w+' from 'build123d'|has no attribute '(is_empty|drawing_view|SlotCurve|Drafting)'",
+     "That name is from a newer build123d than the sandbox has. guide('build123d') lists the names that work here."),
+    (r"No module named", "The sandbox has no network and cannot install packages: guide('packages')."),
+    (r"Null TopoDS_Shape|Standard_NullObject|the shape has no solids",
+     "An operation ran on an empty shape: an earlier cut removed everything, an intersection found no overlap, "
+     "or an offset was larger than the part. Print .volume after each step to find where it becomes 0."),
+    (r"'NoneType' object has no attribute", "A selection or an `a & b` intersection returned nothing. "
+     "Print what the previous step produced before using it."),
+    (r"sweep created an invalid|Sweep", "Split the path into pieces of 180 degrees or less, or loft through the same sections."),
+    (r"not watertight", "fit() and Assembly need closed solids: check the part with len(part.solids()) and part.is_valid."),
+    (r"list index out of range", "A selector returned fewer items than the index assumes: print len(...) of the selection."),
+]
+STOP_AFTER = 4
 
 MAX_OUTPUT = 14_000
 MAX_IMAGES = 8
@@ -309,7 +331,27 @@ async def run(
         status = f"exit code {result['exit_code']}"
     header = f"{status}, {result['duration']} s, run {result['id']}"
     output = result["output"].strip() or "(no output)"
-    content: list[Any] = [f"{header}\n\n{_clip(output)}"]
+    notes = []
+    summary = next((e for e in reversed(result["events"]) if e.get("type") == "summary"), {})
+    failing = result["exit_code"] != 0 or summary.get("failed", 0) > 0
+    if result["exit_code"] != 0:
+        hints = [hint for pattern, hint in HINTS if re.search(pattern, result["output"])]
+        if hints:
+            notes.append("Hints:\n" + "\n".join(f"- {h}" for h in hints[:3]))
+    if failing:
+        label = script or "inline code"
+        streak = 0
+        for past in store.runs(project, limit=STOP_AFTER + 2):
+            if past["label"] != label or not (past["exit_code"] != 0 or past["failed"]):
+                break
+            streak += 1
+        if streak >= STOP_AFTER:
+            notes.append(
+                f"STOP: {streak} runs of {label} in a row have failed. Further attempts at the same approach "
+                "rarely succeed. Tell the user what fails (quote the failing line), what you tried, and the "
+                "options you see: a different construction, a relaxed requirement, or a measurement to recheck. "
+                "Continue when they have chosen.")
+    content: list[Any] = [f"{header}\n\n{_clip(output)}" + ("\n\n" + "\n\n".join(notes) if notes else "")]
 
     images = [e for e in result["events"] if e.get("type") == "image"]
     seen: set[str] = set()
@@ -367,9 +409,10 @@ async def publish(
 ) -> str:
     """Mark the current state as a finished version: it is committed and shown as published in the web UI.
 
-    Before publishing: the model script runs cleanly, you have looked at the
-    renders, README.md describes the part, and PRINTING.md exists if the print
-    needs specific settings. Publishing measures every model in out/, commits
+    It refuses unless the last run backs it: the script ran after the last edit
+    and did not crash, every exported part went through check(), no claim fails,
+    every warning is fixed or accepted with a reason, and no measurement in
+    SPEC.md is still pending. README.md must describe the part. Publishing measures every model in out/, commits
     the sources to the project's git history, and returns the page link to give
     to the user.
     """
@@ -380,8 +423,16 @@ async def publish(
             problems.append("out/ has no models (stl, 3mf or step)")
         if not (detail["readme"] or "").strip():
             problems.append("README.md is missing")
+        # Projects made here start with a spec and must show their checks; folders imported
+        # from elsewhere have neither and are published as they are.
+        if detail.get("spec") is not None or (settings.projects / project / "out" / "report.json").is_file():
+            problems += store.verification(project)
+            unconfirmed = [line for line in (detail.get("spec") or "").splitlines()
+                           if line.startswith("|") and line.rstrip().rstrip("|").strip().lower() == "pending"]
+            if unconfirmed:
+                problems.append(f"{len(unconfirmed)} measurements in SPEC.md are still pending the user's confirmation")
         if problems:
-            raise ToolError("Not published: " + "; ".join(problems) + ".")
+            raise ToolError("Not published:\n- " + "\n- ".join(problems))
         index_run = await runner_client.index(project, cover=True)
         store.update_manifest(project, status="published", published_at=now(), cover=cover)
         commit = store.commit(project, message)

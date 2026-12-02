@@ -18,8 +18,9 @@ from ._export import export, export_3mf
 from ._render import render, section
 from ._check import check
 from ._fit import fit
+from ._assembly import Assembly
 
 __all__ = [
-    "OUT", "PREVIEWS", "attach", "check", "export", "export_3mf", "fit",
+    "OUT", "PREVIEWS", "Assembly", "attach", "check", "export", "export_3mf", "fit",
     "load_mesh", "render", "section", "to_mesh",
 ]

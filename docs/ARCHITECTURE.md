@@ -82,16 +82,16 @@ the manifest, else the newest image in `out/` that is not a section drawing.
 | `guide(topic)` | Returns a markdown guide from `guides/`. `start` is the workflow and lists the topics. |
 | `list_projects`, `create_project`, `get_project` | Project list, creation, and a full view: manifest, file tree, models, runs, and `curl` commands with signed links for moving binary files. |
 | `read_file`, `write_file`, `edit_file` | Text files; `read_file` returns images (photos, renders) as pictures, downscaled to 1568 px. |
-| `run(project, script \| code, args, timeout)` | Executes in the sandbox; returns exit code, output (clipped to 14k characters) and up to 8 images produced by `studio`. |
+| `run(project, script \| code, args, timeout)` | Executes in the sandbox; returns exit code, output (clipped to 14k characters) and up to 8 images produced by `studio`. Adds a fix hint for known kernel errors, and after four failing runs of one script tells the agent to stop and ask the user. |
 | `log_print(project, model, outcome, notes, parameters, lesson)` | Appends a print result to `PRINTS.md`. A `lesson` also goes to `<projects>/.modelshop/calibration.md`, which `guide('printer')` returns to every project. |
-| `publish(project, message, cover)` | Requires models and a README; measures the models, renders a cover if there is none, marks the project published, commits. |
+| `publish(project, message, cover)` | Requires models and a README. For projects with a spec it also reads `out/report.json` and refuses on failing claims, open warnings, unchecked exports, scripts newer than the report, or pending measurements. Then it measures the models, renders a cover if there is none, marks the project published, commits. |
 
 The server `instructions` tell the agent to call `guide()` first.
 
 ## The `studio` library (`runner/studio/`)
 
 Imported by model scripts: `export`, `export_3mf`, `render`, `section`, `check`, `fit`,
-`attach`, `to_mesh`, `load_mesh`. It accepts build123d shapes, trimesh meshes and mesh file paths.
+`Assembly`, `attach`, `to_mesh`, `load_mesh`. It accepts build123d shapes, trimesh meshes and mesh file paths.
 
 - `export` writes STL, STEP or 3MF and updates `out/models.json`. It compares each model
   with its previous export (size, volume, bodies) and warns about parts that fell into
@@ -103,9 +103,14 @@ Imported by model scripts: `export`, `export_3mf`, `render`, `section`, `check`,
 - `check` reports watertightness, bodies, fit in the build volume (`MODELSHOP_BED`), bed
   contact, overhang area and wall thickness sampled between opposing faces. Thin spots get
   coordinates and a marked picture.
-- `fit` takes parts in their assembled positions, intersects their meshes with manifold3d
-  to find collisions, and bisects a translation along each axis to measure play. Stated
-  expectations turn it into a test.
+- `Assembly` holds parts in their assembled positions and offers claims: `no_collision`,
+  `play`, `contact`, `distance`, `clear_of`, `inside`, `press_fit`, `motion`, `solids`,
+  `value`. Collisions and motion use manifold3d mesh intersections (a transform per
+  sample, bisected to find where contact starts); distances use the exact kernel. `fit`
+  is shorthand for collisions plus play.
+- `_report` collects every export, check and claim, prints one summary at exit, compares
+  claim values with the previous run and writes `out/report.json`. `check` warnings carry
+  codes and can be accepted in the script with a reason and a limit.
 - Images are reported through `$STUDIO_RUN_DIR/events.jsonl`; that is how `run` knows what
   to send back to the agent.
 - `python -m studio.index [--cover]` measures models that were written without `export`;

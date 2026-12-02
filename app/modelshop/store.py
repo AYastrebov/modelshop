@@ -281,8 +281,42 @@ class Store:
                 data = json.loads((run / "result.json").read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
-            runs.append({k: data.get(k) for k in ("id", "started", "duration", "exit_code", "label")})
+            run = {k: data.get(k) for k in ("id", "started", "duration", "exit_code", "label")}
+            summary = next((e for e in reversed(data.get("events") or []) if e.get("type") == "summary"), None)
+            run["failed"] = (summary or {}).get("failed", 0)
+            runs.append(run)
         return runs
+
+    def verification(self, slug: str) -> list[str]:
+        """Reasons the latest run does not back a publish. Empty means it does."""
+        project = self.project_dir(slug)
+        path = project / "out" / "report.json"
+        if not path.is_file():
+            return ["no verification report: run the model script, with check() on every part "
+                    "and fit() or Assembly claims on everything that mates"]
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return ["out/report.json is unreadable: run the model script again"]
+        counts = report.get("counts", {})
+        problems = []
+        scripts = [f for f in project.glob("**/*.py")
+                   if not any(part in HIDDEN_DIRS for part in f.relative_to(project).parts)]
+        if scripts and max(f.stat().st_mtime for f in scripts) > path.stat().st_mtime + 1:
+            problems.append("a script changed after the last run: run it again so the checks describe this version")
+        if report.get("crashed"):
+            problems.append("the last run stopped on an error")
+        if counts.get("failed"):
+            failing = [c["id"] for c in report.get("claims", []) if not c.get("ok")]
+            problems.append(f"{counts['failed']} failing claims: " + "; ".join(failing[:5]))
+        if counts.get("open_warnings"):
+            problems.append(f"{counts['open_warnings']} open warnings: fix them, or accept each with a reason "
+                            "in check(..., accept={code: reason})")
+        if not counts.get("checked") and not counts.get("claims"):
+            problems.append("nothing was checked: the run exported models without check(), fit() or claims")
+        elif counts.get("unchecked"):
+            problems.append("exported without check(): " + ", ".join(counts["unchecked"]))
+        return problems
 
     # ---- files -----------------------------------------------------------
 

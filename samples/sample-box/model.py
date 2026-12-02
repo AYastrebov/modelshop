@@ -3,7 +3,7 @@
 Run: model.py -> out/body.*, out/lid.*, out/lid_fit_test.stl, previews in out/previews/
 """
 from build123d import Axis, Pos, RectangleRounded, Rot, chamfer, extrude
-from studio import check, export, fit, render, section
+from studio import Assembly, check, export, render, section
 
 # ---- parameters (mm) ---------------------------------------------------------
 WIDTH = 80.0         # outside, X
@@ -68,5 +68,11 @@ if __name__ == "__main__":
 
     check(body, "body")
     check(lid, "lid")
-    # the lid must drop in from above, sit on the rim, and have FIT of play sideways
-    fit(closed, expect={("body", "lid"): FIT})
+    check(fit_test, "lid_fit_test")
+    # the claims from SPEC.md: the lid drops in from above, rests on the rim,
+    # has FIT of play sideways, and lifts off again without catching
+    asm = Assembly(closed)
+    asm.no_collision()
+    asm.contact("body", "lid")
+    asm.play("body", "lid", FIT)
+    asm.motion("lid", translate=("Z", 0, LIP_H + 2))

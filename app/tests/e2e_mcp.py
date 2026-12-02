@@ -79,6 +79,17 @@ async def main():
                 show(await call("guide", {"topic": "printer"}))
                 show(await call("get_project", {"project": SLUG}))
                 show(await call("list_projects", {}))
+                # publish gate: an edit without a run, then a failing claim
+                show(await call("edit_file", {"project": SLUG, "path": "model.py",
+                                              "old_string": "- 0.4, D", "new_string": "- 0.1, D"}))
+                show(await call("publish", {"project": SLUG, "message": "must be refused: not rerun"}))
+                show(await call("run", {"project": SLUG, "script": "model.py"}))
+                show(await call("publish", {"project": SLUG, "message": "must be refused: failing claim"}))
+                # error hint, then the stop rule on the fourth failure in a row
+                bad = "from build123d import *\nfillet(Box(10, 10, 2).edges(), 1.5)"
+                for _ in range(4):
+                    last = await call("run", {"project": SLUG, "code": bad})
+                show(last)
 
 
 if __name__ == "__main__":

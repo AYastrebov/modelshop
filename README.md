@@ -58,15 +58,27 @@ below, so it can see whether the lid actually fits before telling you the part i
 
 Two more checks run in the same script. `check()` reports on printability: size against
 your build volume, bed contact, overhangs, and walls or pins that are too thin, marked in a
-picture. `fit()` takes the parts in their assembled positions and reports collisions and
-the play between them along each axis:
+picture. An `Assembly` takes the parts in their assembled positions and lets the agent
+state what must be true as claims, each measured on every run:
+
+```python
+asm = Assembly({"body": body, "lid": lid_in_place})
+asm.no_collision()
+asm.contact("body", "lid")                    # the lid rests on the rim
+asm.play("body", "lid", FIT)                  # 0.2 mm of clearance sideways
+asm.motion("lid", translate=("Z", 0, 7))      # and it lifts off without catching
+```
 
 ```
-[fit] body <-> lid: no collision; play of lid (mm): +X 0.19  -X 0.19  +Y 0.19  -Y 0.19  +Z free  -Z 0.0
+[claim] ok   play body/lid (expected +X 0.2, -X 0.2, +Y 0.2, -Y 0.2); of lid: +X 0.19  -X 0.19  +Y 0.19  -Y 0.19  +Z free  -Z 0.0
+[claim] ok   motion lid translate 0..7 mm: free (expected free over the whole range)
+[summary] 3 exports, 3 parts checked, 4 claims: 4 pass, 0 FAIL; 0 open warnings
 ```
 
-Every export also says what changed since the previous run, which catches the edit that
-quietly did nothing.
+There are claims for distances, keep-out volumes such as a screwdriver path, press fits,
+and rotations that must reach a stop, like a bayonet. The summary also says what changed
+since the previous run, which catches the edit that quietly did nothing or broke a fit
+elsewhere. `publish` refuses while a claim fails or a warning is unexplained.
 
 ## Features
 
